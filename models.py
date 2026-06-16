@@ -52,6 +52,13 @@ class Finding:
     decision_reason: str = ""
     suppressed_count: int = 0
     evidence_groups: dict[str, int] = field(default_factory=dict)
+    masvs_groups: list[str] = field(default_factory=list)
+    masvs_controls: list[str] = field(default_factory=list)
+    maswe_refs: list[str] = field(default_factory=list)
+    mastg_tests: list[str] = field(default_factory=list)
+    cwe_refs: list[str] = field(default_factory=list)
+    mapping_strength: str = ""
+    automation_scope: str = ""
 
     @property
     def file_count(self) -> int:
