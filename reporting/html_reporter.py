@@ -94,7 +94,7 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
         f"<a href='#timeline'>Finding timeline <span class='count'>chapters</span></a>"
         f"<a href='#metadata'>APK metadata <span class='count'>hash</span></a>"
         f"<a href='#tools'>Tool health <span class='count'>{len(report.tool_runs)}</span></a>"
-        f"<a href='#methodology'>MASVS map <span class='count'>V2-V8</span></a>"
+        f"<a href='#methodology'>Rule category map <span class='count'>Legacy V2-V8 categories</span></a>"
         f"<a href='#files'>File appendix <span class='count'>{len(findings_by_file)}</span></a>"
         f"<a href='#warnings'>Warnings & notes <span class='count'>{len(report.warnings) + len(report.notes)}</span></a>"
         "</nav>"
@@ -186,11 +186,13 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
         "</section>"
     )
 
-    # ----- MASVS methodology map -----
+    # ----- Legacy rule-category map -----
     methodology_html = (
         "<section class='section' id='methodology'>"
         "<div class='section-head'>"
-        "<div><h2>MASVS methodology map</h2><div class='desc'>Counts are shown as methodology chapters rather than dashboard tiles.</div></div>"
+        "<div><h2>Legacy RAMO rule-category map</h2>"
+        "<div class='desc'>Counts summarize legacy RAMO V2-V8 rule categories. "
+        "Per-finding OWASP MASVS 2.1 metadata appears inside each finding card.</div></div>"
         "</div>"
         f"{render_methodology_map(report, category_counts)}"
         "</section>"
@@ -686,7 +688,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
   .table{min-width:0!important;font-size:9pt!important}
   .table th,.table td{padding:5pt 8pt!important;font-size:9pt!important}
   .table th{background:#f1f5f9!important;font-size:7.5pt!important}
-  /* MASVS map */
+  /* Legacy rule category map */
   .method-grid{
     display:grid!important;
     grid-template-columns:repeat(7,1fr)!important;gap:4pt!important;
@@ -899,7 +901,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
         "<div>"
         "<div class='kicker'>Investigation narrative</div>"
         "<h1>APK security review timeline</h1>"
-        "<p class='lead'>Static Android APK review organized as an investigation timeline with evidence, recommendations, tool health, and MASVS mapping.</p>"
+        "<p class='lead'>Static Android APK review organized as an investigation timeline with evidence, recommendations, tool health, legacy rule-category counts, and per-finding OWASP MASVS 2.1 metadata.</p>"
         "</div>"
         f"{case_card_html}"
         "</div>"

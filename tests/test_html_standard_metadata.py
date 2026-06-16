@@ -8,7 +8,7 @@ from unittest import mock
 
 from ramo.core.context import AnalysisContext
 from ramo.models import DecompiledLayout, Evidence, Finding, ReportModel
-from ramo.reporting.html_helpers import render_methodology_map, render_timeline_finding
+from ramo.reporting.html_helpers import render_timeline_finding
 from ramo.reporting.html_reporter import build_html_report
 
 
@@ -254,13 +254,24 @@ class HtmlStandardMetadataTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
         self.assertIn("static &amp; manual", html)
 
-    def test_methodology_map_preserves_legacy_v2_through_v8_cards(self):
+    def test_html_report_labels_legacy_rule_category_map_and_preserves_cards(self):
         report = self._report("methodology-report")
+        context = self._context(report)
+        self._add_context_finding(context, rule_id="V3-HARDCODED-CRYPTO-KEY", category="V3")
 
-        html = render_methodology_map(report, {"V2": 1, "V7": 2})
+        html = build_html_report(report, [])
+
+        self.assertNotIn("MASVS methodology map", html)
+        self.assertNotIn("MASVS map", html)
+        self.assertNotIn("MASVS mapping", html)
+        self.assertIn("Legacy RAMO rule-category map", html)
+        self.assertIn("legacy RAMO V2-V8 rule categories", html)
+        self.assertIn("Legacy V2-V8 categories", html)
 
         for category in ("V2", "V3", "V4", "V5", "V6", "V7", "V8"):
             self.assertIn(f"<b>{category}</b>", html)
+        self.assertIn("MASVS 2.1 metadata", html)
+        self.assertIn("MASVS-CRYPTO-2", html)
 
     def test_html_report_modules_import_and_reload_without_external_work(self):
         modules = ("ramo.reporting.html_helpers", "ramo.reporting.html_reporter")
