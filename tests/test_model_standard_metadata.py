@@ -19,7 +19,7 @@ EXPECTED_METADATA_FIELD_NAMES = {
     "automation_scope",
 }
 
-EXPECTED_LEGACY_FINDING_KEYS = {
+EXPECTED_FINDING_KEYS = {
     "rule_id",
     "category",
     "title",
@@ -37,6 +37,13 @@ EXPECTED_LEGACY_FINDING_KEYS = {
     "decision_reason",
     "suppressed_count",
     "evidence_groups",
+    "masvs_groups",
+    "masvs_controls",
+    "maswe_refs",
+    "mastg_tests",
+    "cwe_refs",
+    "mapping_strength",
+    "automation_scope",
 }
 
 
@@ -189,17 +196,24 @@ class TestFindingStandardMetadata(unittest.TestCase):
 
         self.assertEqual(finding.file_count, 2)
 
-    def test_report_to_dict_omits_empty_metadata_and_preserves_legacy_keys(self):
+    def test_report_to_dict_exposes_empty_metadata_and_preserves_finding_keys(self):
         finding = make_finding()
 
         finding_dict = report_to_dict(make_report(finding))["findings"][0]
 
-        self.assertEqual(set(finding_dict), EXPECTED_LEGACY_FINDING_KEYS)
-        self.assertTrue(EXPECTED_METADATA_FIELD_NAMES.isdisjoint(finding_dict))
+        self.assertEqual(set(finding_dict), EXPECTED_FINDING_KEYS)
+        self.assertTrue(EXPECTED_METADATA_FIELD_NAMES <= set(finding_dict))
+        self.assertEqual(finding_dict["masvs_groups"], [])
+        self.assertEqual(finding_dict["masvs_controls"], [])
+        self.assertEqual(finding_dict["maswe_refs"], [])
+        self.assertEqual(finding_dict["mastg_tests"], [])
+        self.assertEqual(finding_dict["cwe_refs"], [])
+        self.assertEqual(finding_dict["mapping_strength"], "")
+        self.assertEqual(finding_dict["automation_scope"], "")
         self.assertEqual(finding_dict["rule_id"], "V3-HARDCODED-CRYPTO-KEY")
         self.assertEqual(finding_dict["evidences"][0]["path"], "src/App.java")
 
-    def test_report_to_dict_omits_populated_metadata_without_mutating_finding(self):
+    def test_report_to_dict_exposes_populated_metadata_without_mutating_finding(self):
         finding = make_finding(
             masvs_groups=["MASVS-CRYPTO"],
             masvs_controls=["MASVS-CRYPTO-2"],
@@ -212,19 +226,15 @@ class TestFindingStandardMetadata(unittest.TestCase):
 
         finding_dict = report_to_dict(make_report(finding))["findings"][0]
 
-        self.assertTrue(EXPECTED_METADATA_FIELD_NAMES.isdisjoint(finding_dict))
-        self.assertEqual(set(finding_dict), EXPECTED_LEGACY_FINDING_KEYS)
-        serialized_values = {repr(value) for value in finding_dict.values()}
-        for metadata_value in (
-            "MASVS-CRYPTO",
-            "MASVS-CRYPTO-2",
-            "MASWE-0014",
-            "MASTG-TEST-0212",
-            "CWE-321",
-            "direct",
-            "static-confirmable",
-        ):
-            self.assertFalse(any(metadata_value in value for value in serialized_values))
+        self.assertTrue(EXPECTED_METADATA_FIELD_NAMES <= set(finding_dict))
+        self.assertEqual(set(finding_dict), EXPECTED_FINDING_KEYS)
+        self.assertEqual(finding_dict["masvs_groups"], ["MASVS-CRYPTO"])
+        self.assertEqual(finding_dict["masvs_controls"], ["MASVS-CRYPTO-2"])
+        self.assertEqual(finding_dict["maswe_refs"], ["MASWE-0014"])
+        self.assertEqual(finding_dict["mastg_tests"], ["MASTG-TEST-0212"])
+        self.assertEqual(finding_dict["cwe_refs"], ["CWE-321"])
+        self.assertEqual(finding_dict["mapping_strength"], "direct")
+        self.assertEqual(finding_dict["automation_scope"], "static-confirmable")
         self.assertEqual(finding.masvs_groups, ["MASVS-CRYPTO"])
         self.assertEqual(finding.masvs_controls, ["MASVS-CRYPTO-2"])
         self.assertEqual(finding.maswe_refs, ["MASWE-0014"])
@@ -241,16 +251,10 @@ class TestFindingStandardMetadata(unittest.TestCase):
 
         self.assertEqual([item["rule_id"] for item in finding_dicts], ["V3-HARDCODED-CRYPTO-KEY", "V6-WEBVIEW-DEBUGGING"])
         self.assertIsNot(finding_dicts[0], finding_dicts[1])
-        for finding_dict in finding_dicts:
-            self.assertTrue(EXPECTED_METADATA_FIELD_NAMES.isdisjoint(finding_dict))
-
-    def test_json_reporter_compatibility_field_names_are_exact(self):
-        field_names = json_reporter._FINDING_STANDARD_METADATA_COMPAT_FIELDS
-
-        self.assertIsInstance(field_names, tuple)
-        self.assertEqual(set(field_names), EXPECTED_METADATA_FIELD_NAMES)
-        self.assertEqual(len(field_names), 7)
-        self.assertEqual(len(field_names), len(set(field_names)))
+        self.assertEqual(finding_dicts[0]["masvs_controls"], ["MASVS-CRYPTO-2"])
+        self.assertEqual(finding_dicts[1]["masvs_controls"], ["MASVS-PLATFORM-2"])
+        finding_dicts[0]["masvs_controls"].append("MUTATED")
+        self.assertEqual(finding_dicts[1]["masvs_controls"], ["MASVS-PLATFORM-2"])
 
     def test_importing_and_reloading_models_and_json_reporter_has_no_side_effects(self):
         stdout = io.StringIO()

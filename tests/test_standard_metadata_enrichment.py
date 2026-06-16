@@ -239,7 +239,7 @@ class TestStandardMetadataEnrichment(unittest.TestCase):
         self.assertNotIn("MASWE", note)
         self.assertNotIn("MASTG", note)
 
-    def test_08_json_output_remains_legacy_compatible_after_enrichment(self):
+    def test_08_json_output_exposes_metadata_after_enrichment(self):
         report, _, ctx = make_context()
         finding = add_context_finding(ctx, rule_id="V3-HARDCODED-CRYPTO-KEY", category="V3")
 
@@ -248,18 +248,14 @@ class TestStandardMetadataEnrichment(unittest.TestCase):
 
         finding_dict = report_to_dict(report)["findings"][0]
 
-        self.assertTrue(METADATA_FIELD_NAMES.isdisjoint(finding_dict))
-        serialized_values = {repr(value) for value in finding_dict.values()}
-        for metadata_value in (
-            "MASVS-CRYPTO",
-            "MASVS-CRYPTO-2",
-            "MASWE-0014",
-            "MASTG-TEST-0212",
-            "CWE-321",
-            "direct",
-            "static-confirmable",
-        ):
-            self.assertFalse(any(metadata_value in value for value in serialized_values))
+        self.assertTrue(METADATA_FIELD_NAMES <= set(finding_dict))
+        self.assertEqual(finding_dict["masvs_groups"], ["MASVS-CRYPTO"])
+        self.assertEqual(finding_dict["masvs_controls"], ["MASVS-CRYPTO-2"])
+        self.assertEqual(finding_dict["maswe_refs"], ["MASWE-0014"])
+        self.assertEqual(finding_dict["mastg_tests"], ["MASTG-TEST-0212"])
+        self.assertEqual(finding_dict["cwe_refs"], ["CWE-321"])
+        self.assertEqual(finding_dict["mapping_strength"], "direct")
+        self.assertEqual(finding_dict["automation_scope"], "static-confirmable")
 
     def test_09_finding_and_evidence_order_are_unchanged(self):
         report, _, ctx = make_context()
