@@ -74,7 +74,12 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
     )
 
     # ----- Summary metrics -----
-    metric_findings_hint = f"{severity_counts.get('Critical', 0)} Critical · {severity_counts.get('High', 0)} High"
+    metric_findings_hint = (
+        f"{severity_counts.get('Critical', 0)} Critical · "
+        f"{severity_counts.get('High', 0)} High\n"
+        f"{severity_counts.get('Medium', 0)} Medium · "
+        f"{severity_counts.get('Low', 0)} Low"
+    )
     duration_text = format_duration_short(report.duration_seconds)
     metrics_html = "".join([
         render_metric("Total findings", str(total_findings), metric_findings_hint),
@@ -94,7 +99,7 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
         f"<a href='#timeline'>Finding timeline <span class='count'>chapters</span></a>"
         f"<a href='#metadata'>APK metadata <span class='count'>hash</span></a>"
         f"<a href='#tools'>Tool health <span class='count'>{len(report.tool_runs)}</span></a>"
-        f"<a href='#methodology'>Rule category map <span class='count'>Legacy V2-V8 categories</span></a>"
+        f"<a href='#methodology'>MASVS map <span class='count'>V2-V8</span></a>"
         f"<a href='#files'>File appendix <span class='count'>{len(findings_by_file)}</span></a>"
         f"<a href='#warnings'>Warnings & notes <span class='count'>{len(report.warnings) + len(report.notes)}</span></a>"
         "</nav>"
@@ -186,13 +191,11 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
         "</section>"
     )
 
-    # ----- Legacy rule-category map -----
+    # ----- MASVS methodology map -----
     methodology_html = (
         "<section class='section' id='methodology'>"
         "<div class='section-head'>"
-        "<div><h2>Legacy RAMO rule-category map</h2>"
-        "<div class='desc'>Counts summarize legacy RAMO V2-V8 rule categories. "
-        "Per-finding OWASP MASVS 2.1 metadata appears inside each finding card.</div></div>"
+        "<div><h2>MASVS methodology map</h2><div class='desc'>Counts are shown as methodology chapters rather than dashboard tiles.</div></div>"
         "</div>"
         f"{render_methodology_map(report, category_counts)}"
         "</section>"
@@ -337,7 +340,7 @@ h1{font-size:56px;line-height:.98;letter-spacing:-.055em;margin:12px 0 16px;max-
 .metric{background:#fff;border:1px solid var(--line);border-radius:20px;padding:16px;font-family:ui-sans-serif,system-ui}
 .metric .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.10em;font-weight:900}
 .metric .value{font-size:31px;font-weight:950;letter-spacing:-.05em;margin-top:8px}
-.metric .hint{color:#8a8072;font-size:12px;margin-top:5px}
+.metric .hint{color:#8a8072;font-size:12px;margin-top:5px;white-space:pre-line;line-height:1.45}
 .layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px}
 .sidebar{position:sticky;top:18px;align-self:start;background:rgba(251,251,247,.92);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);padding:16px}
 .search{width:100%;border:1px solid var(--line);background:white;border-radius:14px;padding:11px 12px;outline:none;font-family:ui-sans-serif,system-ui}
@@ -423,6 +426,8 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
 .references-box{margin-top:10px;font-family:ui-sans-serif,system-ui;font-size:13px}
 .references-box summary{cursor:pointer;color:var(--accent);font-weight:900}
 .references-box ul{padding-left:22px;margin:8px 0 0;color:#475569}
+.references-box a{color:var(--blue);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.references-box a:hover{color:var(--accent)}
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:18px}
 .table{width:100%;border-collapse:collapse;background:white;min-width:650px}
 .table th,.table td{padding:13px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-family:ui-sans-serif,system-ui;font-size:13px;word-break:break-word}
@@ -688,7 +693,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
   .table{min-width:0!important;font-size:9pt!important}
   .table th,.table td{padding:5pt 8pt!important;font-size:9pt!important}
   .table th{background:#f1f5f9!important;font-size:7.5pt!important}
-  /* Legacy rule category map */
+  /* MASVS map */
   .method-grid{
     display:grid!important;
     grid-template-columns:repeat(7,1fr)!important;gap:4pt!important;
@@ -901,7 +906,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
         "<div>"
         "<div class='kicker'>Investigation narrative</div>"
         "<h1>APK security review timeline</h1>"
-        "<p class='lead'>Static Android APK review organized as an investigation timeline with evidence, recommendations, tool health, legacy rule-category counts, and per-finding OWASP MASVS 2.1 metadata.</p>"
+        "<p class='lead'>Static Android APK review organized as an investigation timeline with evidence, recommendations, tool health, and MASVS mapping.</p>"
         "</div>"
         f"{case_card_html}"
         "</div>"

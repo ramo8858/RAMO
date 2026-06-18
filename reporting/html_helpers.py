@@ -209,63 +209,33 @@ def render_evidence_block(finding: Finding) -> str:
     )
 
 
-def _render_standard_metadata_list(values: Iterable[str]) -> str:
-    rendered = [html_escape(value) for value in values if value]
-    if not rendered:
-        return "None recorded"
-    return ", ".join(rendered)
-
-
-def _render_standard_metadata_text(value: str) -> str:
-    return html_escape(value) if value else "Not recorded"
-
-
-def render_standard_metadata(finding: Finding) -> str:
-    """Render MASVS 2.1 metadata already stored on a Finding."""
-    list_values = (
-        finding.masvs_groups,
-        finding.masvs_controls,
-        finding.maswe_refs,
-        finding.mastg_tests,
-        finding.cwe_refs,
-    )
-    has_any_metadata = any(list_values) or bool(finding.mapping_strength) or bool(finding.automation_scope)
-    if not has_any_metadata:
-        return "<div class='desc'>No MASVS metadata recorded.</div>"
-
-    rows = (
-        ("MASVS groups", _render_standard_metadata_list(finding.masvs_groups)),
-        ("MASVS controls", _render_standard_metadata_list(finding.masvs_controls)),
-        ("MASWE refs", _render_standard_metadata_list(finding.maswe_refs)),
-        ("MASTG tests", _render_standard_metadata_list(finding.mastg_tests)),
-        ("CWE refs", _render_standard_metadata_list(finding.cwe_refs)),
-        ("Mapping strength", _render_standard_metadata_text(finding.mapping_strength)),
-        ("Automation scope", _render_standard_metadata_text(finding.automation_scope)),
-    )
-    rows_html = "".join(
-        "<tr>"
-        f"<th>{html_escape(label)}</th>"
-        f"<td>{value}</td>"
-        "</tr>"
-        for label, value in rows
-    )
-    return (
-        "<details class='references-box standards-box' open>"
-        "<summary>MASVS 2.1 metadata</summary>"
-        "<div class='table-wrap' style='margin-top:8px'>"
-        "<table class='table'><tbody>"
-        f"{rows_html}"
-        "</tbody></table>"
-        "</div>"
-        "</details>"
-    )
-
-
 def render_references(finding: Finding) -> str:
     if not finding.references:
         return "<div class='desc'>No references recorded.</div>"
-    items = "".join(f"<li>{html_escape(ref)}</li>" for ref in finding.references)
-    return f"<details class='references-box'><summary>References</summary><ul>{items}</ul></details>"
+
+    items: list[str] = []
+    for ref in finding.references:
+        reference_text = str(ref or "").strip()
+        visible_text = html_escape(reference_text)
+
+        if re.match(r"^https?://", reference_text, flags=re.IGNORECASE):
+            safe_href = html.escape(reference_text, quote=True)
+            items.append(
+                "<li>"
+                f"<a href='{safe_href}' target='_blank' rel='noopener noreferrer'>"
+                f"{visible_text}"
+                "</a>"
+                "</li>"
+            )
+        else:
+            items.append(f"<li>{visible_text}</li>")
+
+    return (
+        "<details class='references-box'>"
+        "<summary>References</summary>"
+        f"<ul>{''.join(items)}</ul>"
+        "</details>"
+    )
 
 
 def render_decision_details(finding: Finding) -> str:
@@ -335,7 +305,6 @@ def render_timeline_finding(finding: Finding, idx: int) -> str:
         f"<div class='reco'><b>Recommendation:</b> {recommendation}</div>"
         f"{render_evidence_block(finding)}"
         f"{render_decision_details(finding)}"
-        f"{render_standard_metadata(finding)}"
         f"{render_references(finding)}"
         "</div>"
         "</details>"

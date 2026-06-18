@@ -14,13 +14,13 @@ from ramo.constants import (
     CONFIDENCE_ORDER,
     SEVERITY_ORDER,
     STATUS_ORDER,
+    resolve_finding_references,
     COLOR_BLUE_BOLD,
     COLOR_CYAN,
     COLOR_PURPLE,
     COLOR_RED,
     COLOR_RESET,
 )
-from ramo.masvs_mapping import get_finding_standard_mapping
 from ramo.models import DecompiledLayout, Evidence, Finding, ReportModel
 from ramo.output import Output
 from ramo.search.filters import (
@@ -38,19 +38,6 @@ def score_finding(finding: Finding) -> int:
     status = STATUS_ORDER.get(finding.status, 1)
     evidence_bonus = min(finding.evidence_count_total, 25)
     return sev * 100 + conf * 20 + status * 10 + evidence_bonus
-
-
-def _apply_standard_mapping_metadata(finding: Finding) -> None:
-    mapping = get_finding_standard_mapping(finding.rule_id)
-    if mapping is None:
-        return
-    finding.masvs_groups = list(mapping.masvs_groups)
-    finding.masvs_controls = list(mapping.masvs_controls)
-    finding.maswe_refs = list(mapping.maswe_refs)
-    finding.mastg_tests = list(mapping.mastg_tests)
-    finding.cwe_refs = list(mapping.cwe_refs)
-    finding.mapping_strength = mapping.mapping_strength
-    finding.automation_scope = mapping.automation_scope
 
 
 class AnalysisContext:
@@ -238,6 +225,11 @@ class AnalysisContext:
         source_type = source_types[0] if len(source_types) == 1 else ("mixed" if source_types else "unknown")
         merged_tags = list(dict.fromkeys(list(tags or []) + list(extra_tags)))
         suppressed_count = max(0, total - len(limited))
+        resolved_references = resolve_finding_references(
+            rule_id,
+            category,
+            references,
+        )
         finding = Finding(
             rule_id=rule_id,
             category=category,
@@ -248,7 +240,7 @@ class AnalysisContext:
             status=status,
             source_type=source_type,
             recommendation=recommendation,
-            references=list(references),
+            references=resolved_references,
             evidences=limited,
             tags=merged_tags,
             evidence_count_total=total,
@@ -257,7 +249,6 @@ class AnalysisContext:
             suppressed_count=suppressed_count,
             evidence_groups=dict(evidence_groups),
         )
-        _apply_standard_mapping_metadata(finding)
         self.report.findings.append(finding)
         self.emit_finding(finding)
         return finding
