@@ -24,6 +24,12 @@ from ramo.constants import (
 from ramo.models import ReportModel, ToolRun
 from ramo.output import Output, banner
 from ramo.core.commands import is_linux, tool_exists, run_command # is_linux not used here
+from ramo.core.ingestion import (
+    DEFAULT_APK_PREFLIGHT_LIMITS,
+    ApkPreflightError,
+    ApkPreflightLimits,
+    preflight_apk,
+)
 from ramo.core.layout import collect_layout
 from ramo.orchestration import analyze_layout
 from ramo.reporting.json_reporter import report_to_dict
@@ -225,12 +231,13 @@ def scan_apk(
     timeout_seconds: int,
     max_evidence: int,
     skip_apktool: bool,
+    preflight_limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
-    apk_path = apk_path.expanduser().resolve()
-    if not apk_path.exists():
-        raise FileNotFoundError(f"APK path does not exist: {apk_path}")
-    if apk_path.suffix.lower() != ".apk":
-        raise ValueError(f"Given file is not an APK: {apk_path}")
+    apk_path = apk_path.expanduser()
+    preflight = preflight_apk(apk_path, limits=preflight_limits)
+    if not preflight.ok:
+        raise ApkPreflightError(preflight)
+    apk_path = apk_path.resolve(strict=True)
 
     slug = safe_output_slug(apk_path.stem)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
