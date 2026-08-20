@@ -2,78 +2,77 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Safe APK Preflight Gate
+## Active plan: Isolated Per-Scan Workspace Lifecycle
 
 ### Goal
 
-Reject malformed, unsafe, encrypted, symbolic-link, duplicate-destination, or resource-excessive APK/ZIP inputs at the scanner trust boundary before RAMO can invoke JADX or Apktool.
+Give every accepted `scan_apk()` invocation an isolated, OS-temporary extraction workspace whose JADX/Apktool children cannot escape it and which is removed deterministically after success, tool failure, timeout, or analysis exception.
 
 ### In scope
 
-- Add metadata-only APK/ZIP validation in `core/ingestion.py`.
-- Enforce centralized file-size, entry-count, declared-size, and compression-ratio limits.
-- Normalize archive destinations deterministically and reject traversal, absolute paths, ZIP symlinks, encrypted entries, and normalized collisions.
-- Call the preflight once at the start of `scan_apk`, which is the shared boundary for single- and multi-APK scans.
-- Add standard-library `unittest` coverage using only synthetic archives and mocked external-tool calls.
+- Add a small standard-library workspace context manager under `core/`.
+- Create fixed `jadx` and `apktool` child paths beneath a unique per-scan root.
+- Run external tools with the per-scan root as their working directory.
+- Keep requested TXT/HTML/JSON reports at the existing `out_base` destination and generate them before workspace cleanup.
+- Add `unittest` coverage using synthetic APKs and mocked external-tool boundaries only.
 
 ### Out of scope
 
-- Extracting archive entries during preflight.
-- Workspace lifecycle or report-redaction redesign.
-- Rule, report-schema, Native/Flutter, CVE, SARIF, web, or dynamic-analysis changes.
-- Tool installation or version changes.
+- Report/evidence redaction or schema changes.
+- Disk quotas, output-size or memory limits, process sandboxing, and TOCTOU remediation.
+- Rule, Native/Flutter, signing, SBOM, CVE, SARIF, web, or dynamic-analysis changes.
+- CLI redesign or tool installation/version changes.
 
 ### Current evidence
 
-- `scanner.py` currently validates only existence and the `.apk` suffix before invoking JADX and optionally Apktool.
-- Both external analyzer invocations are reached exclusively through `scan_apk`.
-- The repository has no automated test suite at this baseline.
+- `scanner.py` currently puts timestamped JADX and Apktool directories directly beneath caller-selected `out_base` and never removes them.
+- External tools currently inherit the caller's working directory because `run_command(..., cwd=None)` is used.
+- Local `DecompiledLayout`, `AnalysisContext`, and `ReportModel` objects retain extracted-file path strings only for the lifetime of a scan; no module-global scanner state reuses them.
+- Command output capture already uses an OS temporary file and unlinks it in `finally`, but it is not owned by the per-scan workspace.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `core/ingestion.py`, `scanner.py` | Add the preflight model/validator and enforce it before scanner side effects or tools. |
-| Tests | `tests/test_ingestion.py`, `tests/test_scanner_preflight.py` | Cover valid, malformed, adversarial, encrypted, collision, symlink, and limit cases plus the no-tool-on-failure invariant. |
-| Reports/docs | `PLANS.md` | Record this bounded implementation; do not change report fields or rule semantics. |
+| Code | `core/workspace.py`, `scanner.py`, `core/commands.py` | Own a unique temporary root, contain tool destinations, set tool cwd, and clean on every exit path. |
+| Tests | `tests/test_workspace.py` | Prove uniqueness, containment, cleanup, non-reuse, default location, and mocked-tool behavior. |
+| Reports/docs | `PLANS.md` | Record this bounded lifecycle implementation; do not change report fields or rule semantics. |
 
 ### Security and privacy assumptions
 
-- APKs and ZIP metadata are untrusted and are never extracted or executed by the preflight.
-- Tests create synthetic archives only; no real APK, secret, endpoint, hash, or report is used.
-- Failure messages use stable reason codes and do not include archive entry names or file contents.
-- No network access or production dependency is added.
+- APKs and extracted files remain untrusted; application code is never executed by RAMO.
+- Production defaults use the operating system temporary location, not the repository, shared folder, or caller output directory.
+- Tests use synthetic ZIP/APK fixtures and mocks; no private corpus, external tool, or network access is used.
+- Final requested reports remain outside the temporary workspace and are written before cleanup.
 
 ### Design decisions
 
-- Use `os.lstat` so an input symlink is rejected before path resolution can hide it.
-- Read the classic EOCD and, when required, the ZIP64 locator/fixed EOCD fields, then walk fixed Central Directory headers with bounded seeks and require the physical count to match before constructing `zipfile.ZipFile`; retain the post-open entry-count check as defense in depth.
-- Use `zipfile` only for central-directory metadata and read local file headers directly without reading compressed payload bytes.
-- Normalize entry destinations by rejecting NUL, absolute/drive/UNC/traversal forms first, converting backslashes to slashes, removing empty and `.` segments, applying Unicode NFC and `casefold`, and joining with `/` for collision detection.
-- Treat positive uncompressed size with zero compressed size as an infinite compression ratio and reject it.
-- Keep limits immutable and injectable for focused tests while preserving conservative production defaults.
+- Use `tempfile.TemporaryDirectory` as the ownership and cleanup boundary; never recursively delete a caller-supplied path.
+- Use fixed child names and containment validation before constructing tool commands.
+- Inject only an optional parent for deterministic tests; RAMO still creates and owns the unique child directory.
+- Put command-output capture under the tool cwd when supplied, so a failed unlink is still covered by workspace cleanup.
+- Keep report generation inside the workspace context so evidence viewers can read extracted sources before cleanup.
 
 ### Verification
 
-- Positive tests: valid minimal ZIP/APK and zero-length entries.
-- Negative tests: invalid/truncated ZIP, malformed classic/ZIP64 end or Central Directory metadata, under-declared physical entry counts, unsafe paths, input/ZIP symlinks, encryption, duplicate destinations, and each resource limit.
-- Regression tests: failed preflight never calls the external command boundary; successful preflight permits mocked JADX/Apktool calls.
-- Performance/resource checks: enforce both declared and physical Central Directory entry counts through fixed-size reads before `ZipFile` construction, then retain the existing count check; no entry extraction or payload CRC scan.
-- Manual inspection: search all JADX/Apktool call sites, review the complete diff, and confirm rule/report schemas are untouched.
+- Positive tests: two scans get distinct contained paths; successful scans clean their roots while reports remain outside.
+- Negative tests: JADX failure, Apktool failure, timeout/raised tool exception, and analysis exception all clean the owned root.
+- Regression tests: no previous marker is visible to a later scan; default workspace is outside repository/current directory; existing preflight tests remain unchanged.
+- Manual inspection: verify both tool output arguments and both tool cwd values use the active workspace, and review all persistent path-bearing state.
 
 ### Risks and rollback
 
-- Strict normalization may reject unusual but technically readable archives; stable reason codes and focused tests make the behavior reviewable.
-- Declared ZIP metadata cannot prove payload CRC integrity without decompression; external tools remain responsible for deeper decoding after the gate.
-- Roll back by reverting only the files listed in this active plan; no data migration or report-schema rollback is required.
+- Reports still contain the existing evidence/path representation; privacy/redaction is explicitly deferred.
+- Python and external tools may create artifacts outside RAMO's requested destinations independently; process sandboxing is out of scope.
+- Roll back only the workspace module and its scanner/command integration; no data or schema migration is required.
 
 ### Done criteria
 
-- Every required rejection case has a deterministic test.
-- No scanner path can invoke JADX or Apktool after a failed preflight.
-- Production limits match the approved defaults and are centralized.
-- Windows-safe compile and unit checks pass; Kali acceptance remains explicitly pending.
-- No real APK is opened or scanned, no dependency is added, and no commit is created.
+- Every tool destination is a validated descendant of one unique per-scan workspace.
+- Workspace cleanup is proven for success, tool failure/timeout/exception, and analysis exception paths.
+- Default creation does not use the repository or current directory, and cleanup never targets a caller-owned parent.
+- Existing reports and scanner result semantics remain intact; preflight tests still pass.
+- Windows-safe checks pass; Kali acceptance remains pending; no real APK, dependency, network, or commit is used.
 
 ## Goal
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +30,7 @@ from ramo.core.ingestion import (
     preflight_apk,
 )
 from ramo.core.layout import collect_layout
+from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout
 from ramo.reporting.json_reporter import report_to_dict
 from ramo.reporting.html_reporter import build_html_report
@@ -232,6 +232,7 @@ def scan_apk(
     max_evidence: int,
     skip_apktool: bool,
     preflight_limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
+    workspace_parent: Optional[Path] = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
     apk_path = apk_path.expanduser()
     preflight = preflight_apk(apk_path, limits=preflight_limits)
@@ -263,84 +264,84 @@ def scan_apk(
         sha256=hash_file(apk_path, "sha256"),
     )
 
-    jadx_dir = out_base / f"{slug}_jadx_{stamp}"
-    apktool_dir = out_base / f"{slug}_apktool_{stamp}"
-
     try:
-        out.line(f"[+] Scan started at: {started_at}")
-        out.line(f"[+] APK path: {apk_path}")
-        out.line(f"[+] Output base: {out_base}")
-        out.line("")
-        out.c(COLOR_BROWN)
-        out.line("==>> APK Information")
-        out.c(COLOR_RESET)
-        out.hr()
-        out.line(f"    Name: {apk_path.name}")
-        out.line(f"    Size: {report.apk_size_mb:.2f} MB")
-        out.line(f"    MD5: {report.md5}")
-        out.line(f"    SHA256: {report.sha256}")
-        out.line("")
+        with temporary_scan_workspace(parent=workspace_parent) as workspace:
+            jadx_dir = workspace.jadx_dir
+            apktool_dir = workspace.apktool_dir
 
-        if jadx_dir.exists():
-            shutil.rmtree(jadx_dir, ignore_errors=True)
-        ensure_dir(jadx_dir)
-        jadx_run = run_command(
-            out,
-            cmd=["jadx", "--deobf", str(apk_path), "-d", str(jadx_dir)],
-            what="jadx (Java/Kotlin/resources decompile)",
-            timeout_seconds=timeout_seconds,
-        )
-        report.tool_runs.append(jadx_run)
-        if jadx_run.status != "success":
-            report.partial_scan = True
-            report.warnings.append("jadx did not complete successfully; Java/Kotlin/resource coverage may be partial.")
+            out.line(f"[+] Scan started at: {started_at}")
+            out.line(f"[+] APK path: {apk_path}")
+            out.line(f"[+] Output base: {out_base}")
+            out.line("")
+            out.c(COLOR_BROWN)
+            out.line("==>> APK Information")
+            out.c(COLOR_RESET)
+            out.hr()
+            out.line(f"    Name: {apk_path.name}")
+            out.line(f"    Size: {report.apk_size_mb:.2f} MB")
+            out.line(f"    MD5: {report.md5}")
+            out.line(f"    SHA256: {report.sha256}")
+            out.line("")
 
-        if skip_apktool:
-            report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="skipped by CLI flag"))
-            report.partial_scan = True
-            report.warnings.append("apktool step was skipped by configuration; Smali/native/resource coverage is partial.")
-        elif not tool_exists("apktool"):
-            report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="apktool not found in PATH"))
-            report.partial_scan = True
-            report.warnings.append("apktool is not available in PATH; Smali/native/resource coverage is partial.")
-        else:
-            if apktool_dir.exists():
-                shutil.rmtree(apktool_dir, ignore_errors=True)
-            apktool_run = run_command(
+            jadx_run = run_command(
                 out,
-                cmd=["apktool", "d", "-f", str(apk_path), "-o", str(apktool_dir)],
-                what="apktool (Smali/resources/native extract)",
+                cmd=["jadx", "--deobf", str(apk_path), "-d", str(jadx_dir)],
+                what="jadx (Java/Kotlin/resources decompile)",
                 timeout_seconds=timeout_seconds,
+                cwd=workspace.root,
             )
-            report.tool_runs.append(apktool_run)
-            if apktool_run.status != "success":
+            report.tool_runs.append(jadx_run)
+            if jadx_run.status != "success":
                 report.partial_scan = True
-                report.warnings.append("apktool did not complete successfully; Smali/native/resource coverage may be partial.")
+                report.warnings.append("jadx did not complete successfully; Java/Kotlin/resource coverage may be partial.")
 
-        layout = collect_layout(jadx_dir if jadx_dir.exists() else None, apktool_dir if apktool_dir.exists() else None)
-        if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
-            raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
+            apktool_layout_dir: Optional[Path] = None
+            if skip_apktool:
+                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="skipped by CLI flag"))
+                report.partial_scan = True
+                report.warnings.append("apktool step was skipped by configuration; Smali/native/resource coverage is partial.")
+            elif not tool_exists("apktool"):
+                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="apktool not found in PATH"))
+                report.partial_scan = True
+                report.warnings.append("apktool is not available in PATH; Smali/native/resource coverage is partial.")
+            else:
+                apktool_layout_dir = apktool_dir
+                apktool_run = run_command(
+                    out,
+                    cmd=["apktool", "d", "-f", str(apk_path), "-o", str(apktool_dir)],
+                    what="apktool (Smali/resources/native extract)",
+                    timeout_seconds=timeout_seconds,
+                    cwd=workspace.root,
+                )
+                report.tool_runs.append(apktool_run)
+                if apktool_run.status != "success":
+                    report.partial_scan = True
+                    report.warnings.append("apktool did not complete successfully; Smali/native/resource coverage is partial.")
 
-        analyze_layout(report, layout, out, max_evidence=max_evidence)
+            layout = collect_layout(jadx_dir, apktool_layout_dir)
+            if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
+                raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
 
-        report.finished_at = str(datetime.now())
-        report.duration_seconds = time.time() - start
-        out.line("")
-        out.line(f"[+] Scan finished at: {report.finished_at}")
-        out.line(f"[+] Total duration: {report.duration_seconds:.2f} seconds")
-        out.line(f"[+] Partial scan: {report.partial_scan}")
+            analyze_layout(report, layout, out, max_evidence=max_evidence)
 
-        if enable_log and html_path and json_path:
-            viewer_count = write_evidence_viewers(report, html_path)
-            html_path.write_text(build_html_report(report, out.raw_lines), encoding="utf-8", errors="ignore")
-            json_path.write_text(json.dumps(report_to_dict(report), ensure_ascii=False, indent=2), encoding="utf-8", errors="ignore")
-            out.line(f"[+] TXT report: {txt_path}")
-            out.line(f"[+] HTML report: {html_path}")
-            out.line(f"[+] JSON report: {json_path}")
-            if viewer_count:
-                out.line(f"[+] Evidence viewers: {html_path.parent / EVIDENCE_VIEWER_DIR} ({viewer_count} files)")
+            report.finished_at = str(datetime.now())
+            report.duration_seconds = time.time() - start
+            out.line("")
+            out.line(f"[+] Scan finished at: {report.finished_at}")
+            out.line(f"[+] Total duration: {report.duration_seconds:.2f} seconds")
+            out.line(f"[+] Partial scan: {report.partial_scan}")
 
-        return True, txt_path, html_path, json_path
+            if enable_log and html_path and json_path:
+                viewer_count = write_evidence_viewers(report, html_path)
+                html_path.write_text(build_html_report(report, out.raw_lines), encoding="utf-8", errors="ignore")
+                json_path.write_text(json.dumps(report_to_dict(report), ensure_ascii=False, indent=2), encoding="utf-8", errors="ignore")
+                out.line(f"[+] TXT report: {txt_path}")
+                out.line(f"[+] HTML report: {html_path}")
+                out.line(f"[+] JSON report: {json_path}")
+                if viewer_count:
+                    out.line(f"[+] Evidence viewers: {html_path.parent / EVIDENCE_VIEWER_DIR} ({viewer_count} files)")
+
+            return True, txt_path, html_path, json_path
     finally:
         out.close()
 

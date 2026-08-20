@@ -47,7 +47,13 @@ def run_command(
     out.c(COLOR_RESET)
     out.line(f"    $ {' '.join(cmd)}")
     start = time.time()
-    with tempfile.NamedTemporaryFile(mode="w+", encoding="utf-8", errors="ignore", delete=False) as handle:
+    with tempfile.NamedTemporaryFile(
+        mode="w+",
+        encoding="utf-8",
+        errors="ignore",
+        delete=False,
+        dir=str(cwd) if cwd else None,
+    ) as handle:
         temp_path = Path(handle.name)
     try:
         with temp_path.open("w", encoding="utf-8", errors="ignore") as sink:
@@ -67,6 +73,7 @@ def run_command(
                 timed_out = False
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait(timeout=timeout_seconds)
                 exit_code = None
                 timed_out = True
         try:
