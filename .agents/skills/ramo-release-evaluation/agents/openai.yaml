@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAMO Release Evaluation"
+  short_description: "Evaluate RAMO accuracy and regressions"
+  default_prompt: "Use $ramo-release-evaluation to evaluate a RAMO release against an authorized corpus."

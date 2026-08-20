@@ -1,0 +1,107 @@
+"""
+CLI entrypoint for RAMO.
+
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Optional
+
+from ramo.constants import TOOL_NAME
+from ramo.core.commands import is_linux, tool_exists
+from ramo.scanner import ensure_dir, iter_apks_in_dir, scan_apk
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="RAMO",
+        description="RAMO - Review & Automated Metrics Optimizer for Android APK static review.",
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("-p", "--path", dest="apk_path", help="Scan a single APK file")
+    group.add_argument("-m", "--multi", dest="apk_dir", help="Scan all APK files under a directory recursively")
+    parser.add_argument("-l", "--log", action="store_true", help="Write TXT + HTML + JSON reports")
+    parser.add_argument("--out", default=str(Path.cwd()), help="Output directory base (default: current directory)")
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors")
+    parser.add_argument("--timeout", type=int, default=1800, help="Timeout in seconds for each external tool execution (default: 1800)")
+    parser.add_argument("--max-evidence", type=int, default=200, help="Maximum evidence lines stored per finding in reports (0 = unlimited)")
+    parser.add_argument("--skip-apktool", action="store_true", help="Skip apktool extraction (reduces Smali/native coverage)")
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    argv = argv if argv is not None else sys.argv[1:]
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    if not is_linux():
+        print(f"[!] {TOOL_NAME} currently supports Linux execution only.")
+        return 2
+    if not tool_exists("jadx"):
+        print("[!] Missing required tool: jadx")
+        return 2
+
+    out_base = Path(args.out).expanduser().resolve()
+    ensure_dir(out_base)
+
+    success_count = 0
+    failure_count = 0
+    failure_items: list[str] = []
+
+    try:
+        if args.apk_path:
+            try:
+                ok, _, _, _ = scan_apk(
+                    Path(args.apk_path),
+                    enable_log=args.log,
+                    out_base=out_base,
+                    no_color=args.no_color,
+                    timeout_seconds=args.timeout,
+                    max_evidence=args.max_evidence,
+                    skip_apktool=args.skip_apktool,
+                )
+                success_count += 1 if ok else 0
+                failure_count += 0 if ok else 1
+            except Exception as exc:
+                failure_count += 1
+                failure_items.append(f"{args.apk_path}: {exc}")
+                print(f"[!] Scan failed: {exc}")
+        else:
+            apks = iter_apks_in_dir(Path(args.apk_dir))
+            if not apks:
+                print(f"[!] No APK files found under: {args.apk_dir}")
+                return 2
+            for idx, apk in enumerate(apks, start=1):
+                print(f"\n[+] ({idx}/{len(apks)}) Scanning: {apk}")
+                try:
+                    ok, _, _, _ = scan_apk(
+                        apk,
+                        enable_log=args.log,
+                        out_base=out_base,
+                        no_color=args.no_color,
+                        timeout_seconds=args.timeout,
+                        max_evidence=args.max_evidence,
+                        skip_apktool=args.skip_apktool,
+                    )
+                    success_count += 1 if ok else 0
+                    failure_count += 0 if ok else 1
+                except Exception as exc:
+                    failure_count += 1
+                    failure_items.append(f"{apk}: {exc}")
+                    print(f"[!] Scan failed for {apk}: {exc}")
+
+        print("\n[+] Batch summary")
+        print("-" * 82)
+        print(f"    Succeeded: {success_count}")
+        print(f"    Failed: {failure_count}")
+        if failure_items:
+            print("    Failure details:")
+            for item in failure_items:
+                print(f"      - {item}")
+        return 0 if failure_count == 0 else 1
+    except KeyboardInterrupt:
+        print("\n[!] Interrupted by user.")
+        return 130

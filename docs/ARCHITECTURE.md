@@ -1,0 +1,51 @@
+# RAMO Architecture
+
+## Current pipeline
+
+1. `cli.py` validates arguments and selects single or multi-APK scanning.
+2. `scanner.py` creates output paths, hashes the APK, invokes JADX and optionally Apktool, collects results, and writes reports.
+3. `core/layout.py` inventories Java, Kotlin, Smali, XML, asset text, and Native library paths.
+4. `parsers/` builds structured manifest and network-security models.
+5. `orchestration.py` creates an `AnalysisContext` and runs category modules.
+6. `rules/` and `search/` find, correlate, filter, and classify evidence.
+7. `reporting/` renders HTML and JSON; `output.py` writes console/TXT output.
+
+## Core invariants
+
+- A single malformed artifact should reduce coverage, not terminate unrelated analysis.
+- Every finding must retain enough evidence to explain why it exists.
+- Coverage and tool failures must be visible in reports.
+- Scanner inputs are untrusted; analyzed application code is never executed.
+- Framework noise reduction must not erase app-owned evidence.
+- Equivalent findings across ABIs should be merged without losing ABI provenance.
+
+## Known baseline gaps
+
+- There is no automated test suite or packaging metadata yet.
+- Native analysis mainly inspects printable ASCII strings and skips larger binaries.
+- `libapp.so` and `libflutter.so` are currently excluded by the Native ownership filter.
+- Binary evidence uses a model designed around source line numbers.
+- V8 observations are not consistently represented as structured findings.
+- The current report schema has no explicit analyzer coverage matrix, ELF model, framework profile, or SARIF output.
+
+## Planned extension points
+
+### Safe ingestion
+
+Add format/magic validation, archive limits, path-traversal protection, workspace lifecycle controls, and explicit partial-scan reasons before relying on extracted content.
+
+### Native analyzer
+
+Produce structured per-file/per-ABI ELF metadata: architecture, bitness, endianness, Build ID, dynamic dependencies, imports, exports, sections, NX, RELRO, canary, PIE/PIC indicators, RPATH/RUNPATH, TEXTREL, symbol/debug state, and parse errors.
+
+### Flutter analyzer
+
+Detect Flutter packaging, inventory Flutter assets, treat `libapp.so` as application AOT and `libflutter.so` as engine code, fingerprint artifacts when evidence permits, and expose confidence/coverage without promising source recovery.
+
+### Rule engine
+
+Keep complex correlation in Python while moving stable metadata and simple patterns into a versioned, validated representation only when that improves maintainability. Preserve stable rule IDs and document migrations.
+
+### Reporting and evaluation
+
+Extend the common data model before adding HTML/JSON/SARIF renderers. Evaluate precision, recall where ground truth exists, false positives, failures, duration, resource use, and coverage by analyzer.

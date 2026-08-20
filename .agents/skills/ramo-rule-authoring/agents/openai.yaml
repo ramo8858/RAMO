@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAMO Rule Authoring"
+  short_description: "Design evidence-based RAMO security rules"
+  default_prompt: "Use $ramo-rule-authoring to add or revise a RAMO security rule with tests."

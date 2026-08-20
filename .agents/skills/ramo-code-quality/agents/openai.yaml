@@ -1,0 +1,4 @@
+interface:
+  display_name: "RAMO Code Quality"
+  short_description: "Quality gates for safe RAMO code changes"
+  default_prompt: "Use $ramo-code-quality to implement and verify a safe RAMO code change."
