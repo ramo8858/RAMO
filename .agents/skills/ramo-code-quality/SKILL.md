@@ -7,6 +7,8 @@ description: Apply RAMO repository quality and security gates when implementing,
 
 Read `AGENTS.md`, `docs/ARCHITECTURE.md`, and `docs/QUALITY_GATES.md` before changing code.
 
+Codex edits on Windows while RAMO executes in Kali. Mark Kali-only commands clearly and treat user-provided Kali output as the runtime evidence; never infer a successful Kali check from a Windows-only edit session.
+
 ## Work contract
 
 1. State the requested outcome, affected modules, and observable done criteria.

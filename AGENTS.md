@@ -3,7 +3,10 @@
 ## Project contract
 
 - RAMO is an authorized static-security analyzer for Android APK files.
-- Kali Linux running inside VirtualBox is the primary development and execution environment.
+- Codex edits the repository from the Windows 11 host. Kali Linux running inside VirtualBox is the sole scanner execution and validation environment.
+- The repository may be shared from Windows into Kali through a VirtualBox shared folder. Windows is not a RAMO runtime target.
+- Label commands that must run in Kali. Do not claim a runtime check passed unless its Kali output is available in the task or a direct authorized Kali command bridge is configured.
+- Keep private APKs and raw private reports in Kali-only directories outside the Windows shared folder. Only sanitized artifacts may be copied back when required.
 - The current delivery surface is the CLI. A web interface and dynamic analysis are later phases.
 - APK is the only accepted application package format in the current scope.
 - Treat the current source tree as the baseline. Do not reset it to older embedded Git history or replace it with a rewrite.
@@ -34,6 +37,7 @@
 - Binary evidence must not pretend a string index is a source line. Extend the evidence model when offsets, sections, symbols, or ABI metadata are required.
 - Normalize equivalent Native findings across ABIs while retaining the affected ABI list.
 - Run `python -m compileall -q .` for every Python change. Once the repository gains a test/lint command, update this file and run those checks as well.
+- Codex may prepare Kali commands from Windows, but it must wait for the user's Kali output before treating those checks as evidence.
 - Report every command executed, its result, untested areas, and remaining limitations.
 
 ## Code review rules

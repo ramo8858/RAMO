@@ -15,6 +15,8 @@ Do not commit this record when it identifies a private application or organizati
 ## Handling rules
 
 - Store APKs and extracted artifacts outside Git.
+- Store private APKs and raw private reports in a Kali-only path that is not mounted or shared with the Windows host.
+- Keep the Windows/VirtualBox shared folder limited to source code, public fixtures, and sanitized artifacts.
 - Use aliases such as `Bank-A`, `Bank-B`, and `University-C` in shareable data.
 - Do not upload files, hashes, endpoints, evidence, or reports to public scanning services.
 - Network-enabled vulnerability updates may download public databases only.

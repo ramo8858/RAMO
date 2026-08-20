@@ -6,7 +6,9 @@ RAMO performs authorized static security analysis of Android APK files and produ
 
 ## Current baseline
 
-- Primary environment: Kali Linux in a VirtualBox virtual machine.
+- Editing/agent host: Codex on Windows 11.
+- Runtime and validation environment: Kali Linux in a VirtualBox virtual machine.
+- Repository exchange: a Windows folder mounted into Kali as a VirtualBox shared folder. Private APKs remain in Kali-only storage.
 - Input: one APK or a directory containing APK files.
 - Interface: command line.
 - Analysis: JADX output, optional Apktool output, manifest and network-security parsing, Java/Kotlin/Smali/resource searches, limited Native string inspection, correlation, and HTML/JSON/TXT reporting.
