@@ -13,6 +13,7 @@ from typing import Optional
 from ramo.constants import TOOL_NAME
 from ramo.core.commands import is_linux, tool_exists
 from ramo.core.path_privacy import portable_filename, safe_error_message
+from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.scanner import ensure_dir, iter_apks_in_dir, scan_apk
 
 
@@ -37,6 +38,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    sensitive_redactor = SensitiveRedactor()
 
     if not is_linux():
         print(f"[!] {TOOL_NAME} currently supports Linux execution only.")
@@ -53,7 +55,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         out_base = Path(args.out).expanduser().resolve()
         ensure_dir(out_base)
         if args.apk_path:
-            apk_label = portable_filename(args.apk_path, "apk")
+            apk_label = sensitive_redactor.redact_text(
+                portable_filename(args.apk_path, "apk")
+            )
             try:
                 ok, _, _, _ = scan_apk(
                     Path(args.apk_path),
@@ -68,7 +72,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                 failure_count += 0 if ok else 1
             except Exception as exc:
                 failure_count += 1
-                public_error = safe_error_message(exc)
+                public_error = safe_error_message(
+                    exc,
+                    sensitive_redactor=sensitive_redactor,
+                )
                 failure_items.append(f"{apk_label}: {public_error}")
                 print(f"[!] Scan failed for {apk_label}: {public_error}")
         else:
@@ -77,7 +84,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print("[!] No APK files found under the provided directory.")
                 return 2
             for idx, apk in enumerate(apks, start=1):
-                apk_label = portable_filename(apk, "apk")
+                apk_label = sensitive_redactor.redact_text(
+                    portable_filename(apk, "apk")
+                )
                 print(f"\n[+] ({idx}/{len(apks)}) Scanning: {apk_label}")
                 try:
                     ok, _, _, _ = scan_apk(
@@ -93,7 +102,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     failure_count += 0 if ok else 1
                 except Exception as exc:
                     failure_count += 1
-                    public_error = safe_error_message(exc)
+                    public_error = safe_error_message(
+                        exc,
+                        sensitive_redactor=sensitive_redactor,
+                    )
                     failure_items.append(f"{apk_label}: {public_error}")
                     print(f"[!] Scan failed for {apk_label}: {public_error}")
 
@@ -110,5 +122,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("\n[!] Interrupted by user.")
         return 130
     except Exception as exc:
-        print(f"[!] RAMO failed: {safe_error_message(exc)}")
+        print(
+            "[!] RAMO failed: "
+            f"{safe_error_message(exc, sensitive_redactor=sensitive_redactor)}"
+        )
         return 1

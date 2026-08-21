@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from ramo.models import ReportModel
+from ramo.core.sensitive_redaction import SensitiveRedactor
 
 
 PRIVATE_PATH_LABEL = "private-path"
@@ -253,7 +254,11 @@ class PathPrivacy:
         return public
 
 
-def safe_error_message(exc: BaseException, privacy: Optional[PathPrivacy] = None) -> str:
+def safe_error_message(
+    exc: BaseException,
+    privacy: Optional[PathPrivacy] = None,
+    sensitive_redactor: Optional[SensitiveRedactor] = None,
+) -> str:
     """Format an exception without exposing a physical path.
 
     Stable preflight reason codes remain visible.  Unexpected exceptions still
@@ -270,6 +275,7 @@ def safe_error_message(exc: BaseException, privacy: Optional[PathPrivacy] = None
         message = privacy.sanitize_text(message, external=True)
     else:
         message = PathPrivacy().sanitize_text(message, external=True)
+    message = (sensitive_redactor or SensitiveRedactor()).redact_text(message)
 
     probe = _SAFE_PUBLIC_URI_RE.sub("", message)
     probe = _ANDROID_ABSOLUTE_PATH_RE.sub("", probe)
@@ -283,52 +289,130 @@ def safe_error_message(exc: BaseException, privacy: Optional[PathPrivacy] = None
     return message
 
 
-def public_report_copy(report: ReportModel, privacy: Optional[PathPrivacy] = None) -> ReportModel:
-    """Return a path-safe deep copy without modifying live analysis state."""
+def public_report_copy(
+    report: ReportModel,
+    privacy: Optional[PathPrivacy] = None,
+    sensitive_redactor: Optional[SensitiveRedactor] = None,
+) -> ReportModel:
+    """Return a public-safe deep copy without modifying live analysis state."""
     boundary = privacy or PathPrivacy(
         apk_path=report.apk_path,
         output_root=report.output_base,
     )
+    redactor = sensitive_redactor or SensitiveRedactor()
+
+    def public_text(value: object, *, external: bool) -> str:
+        return redactor.redact_text(
+            boundary.sanitize_text(value, external=external)
+        )
+
+    def redact_values(values: list[str], *, external: bool = False) -> list[str]:
+        return [public_text(item, external=external) for item in values]
+
+    def redact_nested(value: object) -> object:
+        if isinstance(value, str):
+            return redactor.redact_text(value)
+        if isinstance(value, list):
+            return [redact_nested(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(redact_nested(item) for item in value)
+        if isinstance(value, dict):
+            return {key: redact_nested(item) for key, item in value.items()}
+        return value
+
     public = copy.deepcopy(report)
-    public.apk_path = boundary.public_path(report.apk_path)
-    public.apk_name = portable_filename(report.apk_name or report.apk_path, "apk")
-    public.output_base = boundary.public_path(report.output_base)
-    public.manifest.path = boundary.public_path(report.manifest.path)
-    public.manifest.parse_error = boundary.sanitize_text(report.manifest.parse_error, external=True)
-    public.network_security.path = boundary.public_path(report.network_security.path)
-    public.network_security.parse_error = boundary.sanitize_text(
+    public.apk_path = redactor.redact_text(boundary.public_path(report.apk_path))
+    public.apk_name = redactor.redact_text(
+        portable_filename(report.apk_name or report.apk_path, "apk")
+    )
+    public.output_base = redactor.redact_text(
+        boundary.public_path(report.output_base)
+    )
+    public.manifest.path = redactor.redact_text(
+        boundary.public_path(report.manifest.path)
+    )
+    public.manifest.application_label = public_text(
+        report.manifest.application_label,
+        external=False,
+    )
+    public.manifest.network_security_config = public_text(
+        report.manifest.network_security_config,
+        external=False,
+    )
+    public.manifest.permissions = redact_values(report.manifest.permissions)
+    public.manifest.parse_error = public_text(report.manifest.parse_error, external=True)
+    for public_component, internal_component in zip(
+        public.manifest.components,
+        report.manifest.components,
+    ):
+        public_component.name = public_text(internal_component.name, external=False)
+        public_component.permission = public_text(
+            internal_component.permission,
+            external=False,
+        )
+        public_component.schemes = redact_values(internal_component.schemes)
+        public_component.authorities = redact_values(internal_component.authorities)
+        public_component.actions = redact_values(internal_component.actions)
+        public_component.categories = redact_values(internal_component.categories)
+        public_component.read_permission = public_text(
+            internal_component.read_permission,
+            external=False,
+        )
+        public_component.write_permission = public_text(
+            internal_component.write_permission,
+            external=False,
+        )
+    public.network_security.path = redactor.redact_text(
+        boundary.public_path(report.network_security.path)
+    )
+    public.network_security.parse_error = public_text(
         report.network_security.parse_error,
         external=True,
     )
-    public.warnings = [boundary.sanitize_text(item, external=True) for item in report.warnings]
-    public.notes = [boundary.sanitize_text(item, external=True) for item in report.notes]
+    public.network_security.trust_anchors = redact_values(
+        report.network_security.trust_anchors
+    )
+    public.network_security.cleartext_domains = redact_values(
+        report.network_security.cleartext_domains
+    )
+    public.network_security.user_certificate_domains = redact_values(
+        report.network_security.user_certificate_domains
+    )
+    public.network_security.domain_configs = redact_nested(
+        report.network_security.domain_configs
+    )
+    public.warnings = redact_values(report.warnings, external=True)
+    public.notes = redact_values(report.notes, external=True)
 
     for public_tool, internal_tool in zip(public.tool_runs, report.tool_runs):
-        public_tool.command = boundary.public_command(internal_tool.command)
+        public_tool.command = redactor.redact_argv(
+            boundary.public_command(internal_tool.command)
+        )
         public_tool.output_tail = [
-            boundary.sanitize_text(item, external=True)
+            public_text(item, external=True)
             for item in internal_tool.output_tail
         ]
-        public_tool.note = boundary.sanitize_text(internal_tool.note, external=True)
+        public_tool.note = public_text(internal_tool.note, external=True)
 
     for public_finding, internal_finding in zip(public.findings, report.findings):
-        public_finding.title = boundary.sanitize_text(
+        public_finding.title = public_text(
             internal_finding.title,
             external=False,
         )
-        public_finding.description = boundary.sanitize_text(
+        public_finding.description = public_text(
             internal_finding.description,
             external=False,
         )
-        public_finding.recommendation = boundary.sanitize_text(
+        public_finding.recommendation = public_text(
             internal_finding.recommendation,
             external=False,
         )
         public_finding.references = [
-            boundary.sanitize_text(item, external=False)
+            public_text(item, external=False)
             for item in internal_finding.references
         ]
-        public_finding.decision_reason = boundary.sanitize_text(
+        public_finding.tags = redact_values(internal_finding.tags)
+        public_finding.decision_reason = public_text(
             internal_finding.decision_reason,
             external=False,
         )
@@ -336,8 +420,10 @@ def public_report_copy(report: ReportModel, privacy: Optional[PathPrivacy] = Non
             public_finding.evidences,
             internal_finding.evidences,
         ):
-            public_evidence.path = boundary.public_path(internal_evidence.path)
-            public_evidence.snippet = boundary.sanitize_text(
+            public_evidence.path = redactor.redact_text(
+                boundary.public_path(internal_evidence.path)
+            )
+            public_evidence.snippet = public_text(
                 internal_evidence.snippet,
                 external=False,
             )

@@ -35,6 +35,7 @@ from ramo.core.path_privacy import (
     portable_filename,
     safe_error_message,
 )
+from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout
 from ramo.reporting.json_reporter import report_to_dict
@@ -89,6 +90,7 @@ def build_evidence_viewer_html(
     report: ReportModel,
     raw_path: str,
     path_privacy: Optional[PathPrivacy] = None,
+    sensitive_redactor: Optional[SensitiveRedactor] = None,
 ) -> str:
     """Build a self-contained HTML source viewer for one evidence file.
 
@@ -97,9 +99,10 @@ def build_evidence_viewer_html(
     line 120.
     """
     privacy = path_privacy or PathPrivacy(apk_path=report.apk_path)
+    redactor = sensitive_redactor or SensitiveRedactor()
     source_path = Path(raw_path).expanduser()
-    public_path = privacy.public_path(raw_path)
-    title = portable_filename(public_path, "Evidence source")
+    public_path = redactor.redact_text(privacy.public_path(raw_path))
+    title = redactor.redact_text(portable_filename(public_path, "Evidence source"))
     size_text = "-"
     body_html = ""
     notice_html = ""
@@ -123,7 +126,9 @@ def build_evidence_viewer_html(
                     "RAMO generated a viewer page, but source lines are not available.</div>"
                 )
             else:
-                text = data.decode("utf-8", errors="replace")
+                text = redactor.redact_text(
+                    privacy.sanitize_text(data.decode("utf-8", errors="replace"))
+                )
                 lines = text.splitlines()
                 if not lines and text:
                     lines = [text]
@@ -136,7 +141,7 @@ def build_evidence_viewer_html(
                         "<code>{line}</code>"
                         "</div>".format(
                             line_no=line_no,
-                            line=html_escape(privacy.sanitize_text(line)),
+                            line=html_escape(line),
                         )
                         for line_no, line in enumerate(lines, start=1)
                     )
@@ -148,7 +153,7 @@ def build_evidence_viewer_html(
     except OSError as exc:
         body_html = (
             "<div class='notice warning'>RAMO could not read this evidence file: "
-            f"{html_escape(safe_error_message(exc, privacy))}</div>"
+            f"{html_escape(safe_error_message(exc, privacy, redactor))}</div>"
         )
 
     css = """
@@ -196,7 +201,7 @@ code{display:block;white-space:pre;padding:4px 12px;font-family:ui-monospace,SFM
         "<div class='header'>"
         f"<div class='title'>{html_escape(title)}</div>"
         "<div class='meta'>"
-        f"<span>APK: {html_escape(report.apk_name or '-')}</span>"
+        f"<span>APK: {html_escape(redactor.redact_text(report.apk_name or '-'))}</span>"
         f"<span>Size: {html_escape(size_text)}</span>"
         "</div>"
         f"<div class='small path'>{html_escape(public_path)}</div>"
@@ -214,6 +219,7 @@ def write_evidence_viewers(
     report: ReportModel,
     html_path: Path,
     path_privacy: Optional[PathPrivacy] = None,
+    sensitive_redactor: Optional[SensitiveRedactor] = None,
 ) -> int:
     """Create source-viewer HTML files beside the main HTML report.
 
@@ -227,11 +233,12 @@ def write_evidence_viewers(
     ensure_dir(viewer_dir)
     written = 0
     privacy = path_privacy or PathPrivacy(apk_path=report.apk_path)
+    redactor = sensitive_redactor or SensitiveRedactor()
     for raw_path in source_paths:
-        public_path = privacy.public_path(raw_path)
+        public_path = redactor.redact_text(privacy.public_path(raw_path))
         viewer_path = viewer_dir / evidence_viewer_filename_for_path(public_path)
         viewer_path.write_text(
-            build_evidence_viewer_html(report, raw_path, privacy),
+            build_evidence_viewer_html(report, raw_path, privacy, redactor),
             encoding="utf-8",
             errors="ignore",
         )
@@ -269,6 +276,7 @@ def scan_apk(
         output_root=out_base,
         repository_root=Path(__file__).resolve().parent,
     )
+    sensitive_redactor = SensitiveRedactor()
     out = Output(
         enable_color=not no_color,
         txt_path=txt_path,
@@ -278,6 +286,7 @@ def scan_apk(
             external=True,
         ),
         path_formatter=path_privacy.public_path,
+        sensitive_redactor=sensitive_redactor,
     )
     banner(out)
     start = time.time()
@@ -368,15 +377,25 @@ def scan_apk(
             out.line(f"[+] Partial scan: {report.partial_scan}")
 
             if enable_log and html_path and json_path:
-                viewer_count = write_evidence_viewers(report, html_path, path_privacy)
+                viewer_count = write_evidence_viewers(
+                    report,
+                    html_path,
+                    path_privacy,
+                    sensitive_redactor,
+                )
                 html_path.write_text(
-                    build_html_report(report, out.raw_lines, path_privacy),
+                    build_html_report(
+                        report,
+                        out.raw_lines,
+                        path_privacy,
+                        sensitive_redactor,
+                    ),
                     encoding="utf-8",
                     errors="ignore",
                 )
                 json_path.write_text(
                     json.dumps(
-                        report_to_dict(report, path_privacy),
+                        report_to_dict(report, path_privacy, sensitive_redactor),
                         ensure_ascii=False,
                         indent=2,
                     ),

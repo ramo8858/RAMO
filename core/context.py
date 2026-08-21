@@ -370,7 +370,8 @@ class AnalysisContext:
                 self.out.line(f"      - {ref}")
 
     def public_evidence_text(self, evidence: Evidence) -> str:
-        return evidence.grep_like(self.out.path_label(evidence.path))
+        rendered = evidence.grep_like(self.out.path_label(evidence.path))
+        return self.out.public_text(rendered)
 
 
 def evidence_note(path: str, message: str, source_type: str = "note") -> Evidence:

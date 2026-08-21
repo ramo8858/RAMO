@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from typing import Optional, Sequence
 
 from ramo.core.path_privacy import PathPrivacy, public_report_copy
+from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.models import Evidence, Finding, ReportModel
 from ramo.core.context import score_finding
 from ramo.reporting.html_helpers import (
@@ -36,12 +37,13 @@ def build_html_report(
     report: ReportModel,
     raw_log_lines: Sequence[str],
     path_privacy: Optional[PathPrivacy] = None,
+    sensitive_redactor: Optional[SensitiveRedactor] = None,
 ) -> str:
     boundary = path_privacy or PathPrivacy(
         apk_path=report.apk_path,
         output_root=report.output_base,
     )
-    report = public_report_copy(report, boundary)
+    report = public_report_copy(report, boundary, sensitive_redactor)
     del raw_log_lines  # Retained in the API only; raw logs are intentionally not serialized.
     findings_sorted = sorted(report.findings, key=score_finding, reverse=True)
 

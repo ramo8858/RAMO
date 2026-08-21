@@ -9,6 +9,7 @@ Moved from RAMO_V5.py sections:
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -18,6 +19,7 @@ from ramo.constants import (
     TOOL_NAME,
     TOOL_TAGLINE,
 )
+from ramo.core.sensitive_redaction import SensitiveRedactor
 
 
 # ====================================================================
@@ -32,12 +34,14 @@ class Output:
         text_sanitizer: Optional[Callable[[str], str]] = None,
         external_text_sanitizer: Optional[Callable[[str], str]] = None,
         path_formatter: Optional[Callable[[str], str]] = None,
+        sensitive_redactor: Optional[SensitiveRedactor] = None,
     ):
         self.enable_color = enable_color and sys.stdout.isatty()
         self.txt_path = txt_path
         self._text_sanitizer = text_sanitizer or (lambda text: text)
         self._external_text_sanitizer = external_text_sanitizer or self._text_sanitizer
         self._path_formatter = path_formatter or (lambda path: path)
+        self._sensitive_redactor = sensitive_redactor or SensitiveRedactor()
         self.raw_lines: list[str] = []
         self._txt_fp = None
         if txt_path is not None:
@@ -46,10 +50,10 @@ class Output:
 
     def c(self, text: str) -> None:
         if self.enable_color:
-            print(text, end="", flush=True)
+            print(self.public_text(text), end="", flush=True)
 
     def line(self, text: str = "") -> None:
-        text = self._text_sanitizer(str(text))
+        text = self.public_text(text)
         print(text)
         self.raw_lines.append(text)
         if self._txt_fp is not None:
@@ -59,10 +63,20 @@ class Output:
         self.line(ch * n)
 
     def external_text(self, text: str) -> str:
-        return self._external_text_sanitizer(str(text))
+        return self.public_text(text, external=True)
+
+    def public_text(self, text: str, *, external: bool = False) -> str:
+        sanitizer = self._external_text_sanitizer if external else self._text_sanitizer
+        path_safe = sanitizer(str(text))
+        return self._sensitive_redactor.redact_text(path_safe)
 
     def path_label(self, path: str) -> str:
-        return self._path_formatter(str(path))
+        return self._sensitive_redactor.redact_text(
+            self._path_formatter(str(path))
+        )
+
+    def redact_argv(self, argv: Sequence[str]) -> list[str]:
+        return self._sensitive_redactor.redact_argv(argv)
 
     def close(self) -> None:
         if self._txt_fp is not None:

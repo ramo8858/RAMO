@@ -45,7 +45,7 @@ def run_command(
     out.c(COLOR_CYAN)
     out.line(f"[+] Running: {what}")
     out.c(COLOR_RESET)
-    out.line(f"    $ {' '.join(cmd)}")
+    out.line(f"    $ {' '.join(out.redact_argv(cmd))}")
     start = time.time()
     with tempfile.NamedTemporaryFile(
         mode="w+",
