@@ -35,6 +35,13 @@ from ramo.core.path_privacy import (
     portable_filename,
     safe_error_message,
 )
+from ramo.core.resource_limits import (
+    DEFAULT_RESOURCE_LIMITS,
+    TOOL_OUTPUT_LIMIT,
+    ResourceLimitError,
+    ResourceLimits,
+    audit_workspace,
+)
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout
@@ -256,6 +263,7 @@ def scan_apk(
     max_evidence: int,
     skip_apktool: bool,
     preflight_limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
+    resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
     workspace_parent: Optional[Path] = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
     apk_path = apk_path.expanduser()
@@ -334,11 +342,19 @@ def scan_apk(
                 what="jadx (Java/Kotlin/resources decompile)",
                 timeout_seconds=timeout_seconds,
                 cwd=workspace.root,
+                resource_limits=resource_limits,
             )
             report.tool_runs.append(jadx_run)
+            if jadx_run.status == "resource-limit":
+                raise ResourceLimitError(
+                    TOOL_OUTPUT_LIMIT,
+                    "An external analysis tool exceeded the configured output limit.",
+                )
             if jadx_run.status != "success":
                 report.partial_scan = True
                 report.warnings.append("jadx did not complete successfully; Java/Kotlin/resource coverage may be partial.")
+
+            audit_workspace(workspace.root, resource_limits)
 
             apktool_layout_dir: Optional[Path] = None
             if skip_apktool:
@@ -357,12 +373,19 @@ def scan_apk(
                     what="apktool (Smali/resources/native extract)",
                     timeout_seconds=timeout_seconds,
                     cwd=workspace.root,
+                    resource_limits=resource_limits,
                 )
                 report.tool_runs.append(apktool_run)
+                if apktool_run.status == "resource-limit":
+                    raise ResourceLimitError(
+                        TOOL_OUTPUT_LIMIT,
+                        "An external analysis tool exceeded the configured output limit.",
+                    )
                 if apktool_run.status != "success":
                     report.partial_scan = True
                     report.warnings.append("apktool did not complete successfully; Smali/native/resource coverage is partial.")
 
+            audit_workspace(workspace.root, resource_limits)
             layout = collect_layout(jadx_dir, apktool_layout_dir)
             if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
                 raise RuntimeError("No decompiled content was collected from jadx/apktool output.")

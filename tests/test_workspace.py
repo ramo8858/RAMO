@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import io
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import ramo.core.workspace as workspace_module
 from ramo.core.commands import run_command
@@ -65,8 +66,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         calls: list[tuple[Path, list[str]]] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del what, timeout_seconds, resource_limits
             workspace_root = Path(cwd)
             calls.append((workspace_root, cmd))
             if cmd[0] == "jadx":
@@ -139,8 +140,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             return self.tool_run("failed" if cmd[0] == "jadx" else "success")
 
@@ -161,8 +162,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             return self.tool_run("failed" if cmd[0] == "apktool" else "success")
 
@@ -183,8 +184,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             return self.tool_run("timeout" if cmd[0] == "jadx" else "success")
 
@@ -205,8 +206,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def raise_timeout(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del cmd, what, timeout_seconds
+        def raise_timeout(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del cmd, what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             raise TimeoutError("synthetic timeout")
 
@@ -228,8 +229,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del cmd, what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del cmd, what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             return self.tool_run()
 
@@ -253,8 +254,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None):
-            del cmd, what, timeout_seconds
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+            del cmd, what, timeout_seconds, resource_limits
             roots.append(Path(cwd))
             return self.tool_run()
 
@@ -275,13 +276,10 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             self.assertTrue(report_path.is_file())
 
     def test_command_capture_uses_supplied_workspace_directory(self) -> None:
-        process = Mock()
-        process.wait.return_value = 0
         out = Output(enable_color=False)
 
         with temporary_scan_workspace(parent=self.workspace_parent) as workspace:
             with (
-                patch("ramo.core.commands.subprocess.Popen", return_value=process),
                 patch(
                     "ramo.core.commands.tempfile.NamedTemporaryFile",
                     wraps=tempfile.NamedTemporaryFile,
@@ -290,7 +288,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             ):
                 result = run_command(
                     out,
-                    cmd=["synthetic-tool"],
+                    cmd=[sys.executable, "-c", "print('synthetic output')"],
                     what="synthetic tool",
                     timeout_seconds=1,
                     cwd=workspace.root,
@@ -303,30 +301,32 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             )
 
     def test_timed_out_process_is_killed_and_reaped_before_cleanup(self) -> None:
-        process = Mock()
-        process.wait.side_effect = [
-            subprocess.TimeoutExpired(cmd=["synthetic-tool"], timeout=1),
-            -9,
-        ]
         out = Output(enable_color=False)
+        processes: list[subprocess.Popen[bytes]] = []
+        real_popen = subprocess.Popen
+
+        def recording_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            processes.append(process)
+            return process
 
         with temporary_scan_workspace(parent=self.workspace_parent) as workspace:
             workspace_root = workspace.root
             with (
-                patch("ramo.core.commands.subprocess.Popen", return_value=process),
+                patch("ramo.core.commands.subprocess.Popen", side_effect=recording_popen),
                 redirect_stdout(io.StringIO()),
             ):
                 result = run_command(
                     out,
-                    cmd=["synthetic-tool"],
+                    cmd=[sys.executable, "-c", "import time; time.sleep(30)"],
                     what="synthetic tool",
-                    timeout_seconds=1,
+                    timeout_seconds=0.05,
                     cwd=workspace.root,
                 )
 
             self.assertEqual(result.status, "timeout")
-            process.kill.assert_called_once_with()
-            self.assertEqual(process.wait.call_count, 2)
+            self.assertEqual(len(processes), 1)
+            self.assertIsNotNone(processes[0].poll())
 
         self.assertFalse(workspace_root.exists())
 

@@ -458,8 +458,8 @@ class PublicReportBoundaryTests(unittest.TestCase):
             workspace_parent.mkdir()
             observed_physical_paths: list[str] = []
 
-            def fake_run_command(out, *, cmd, what, timeout_seconds, cwd=None):
-                del what, timeout_seconds
+            def fake_run_command(out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
+                del what, timeout_seconds, resource_limits
                 workspace = Path(cwd)
                 if cmd[0] == "jadx":
                     source = workspace / "jadx" / "sources" / "com" / "example" / "Foo.java"
