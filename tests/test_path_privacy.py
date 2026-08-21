@@ -32,6 +32,7 @@ from ramo.output import Output
 from ramo.reporting.html_reporter import build_html_report
 from ramo.reporting.json_reporter import report_to_dict
 from ramo.scanner import build_evidence_viewer_html, scan_apk
+from ramo.tests.runtime_fakes import TestRuntimeContainment
 
 
 def make_report(*, apk_path: str, output_base: str, evidence_path: str) -> ReportModel:
@@ -458,8 +459,8 @@ class PublicReportBoundaryTests(unittest.TestCase):
             workspace_parent.mkdir()
             observed_physical_paths: list[str] = []
 
-            def fake_run_command(out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-                del what, timeout_seconds, resource_limits
+            def fake_run_command(out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+                del what, timeout_seconds, resource_limits, runtime_containment
                 workspace = Path(cwd)
                 if cmd[0] == "jadx":
                     source = workspace / "jadx" / "sources" / "com" / "example" / "Foo.java"
@@ -517,6 +518,7 @@ class PublicReportBoundaryTests(unittest.TestCase):
                     max_evidence=10,
                     skip_apktool=False,
                     workspace_parent=workspace_parent,
+                    runtime_containment=TestRuntimeContainment(),
                 )
 
             self.assertTrue(ok)

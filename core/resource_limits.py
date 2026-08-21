@@ -20,6 +20,18 @@ WORKSPACE_SYMLINK = "workspace-symlink"
 WORKSPACE_SPECIAL_FILE = "workspace-special-file"
 WORKSPACE_AUDIT_ERROR = "workspace-audit-error"
 
+RESOURCE_LIMIT_REASON_CODES = frozenset(
+    {
+        TOOL_OUTPUT_LIMIT,
+        WORKSPACE_ENTRY_LIMIT,
+        WORKSPACE_BYTE_LIMIT,
+        WORKSPACE_FILE_SIZE_LIMIT,
+        WORKSPACE_SYMLINK,
+        WORKSPACE_SPECIAL_FILE,
+        WORKSPACE_AUDIT_ERROR,
+    }
+)
+
 
 @dataclass(frozen=True)
 class ResourceLimits:

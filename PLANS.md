@@ -2,94 +2,94 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 4A - Bounded Tool Output & Workspace Postcondition Gate
+## Active plan: Milestone 4B - Kali Runtime Process-Group & Resource Containment
 
 ### Goal
 
-Bound RAMO's retained JADX/Apktool output and reject unsafe or oversized generated workspace trees before later tools or analyzers consume them, while preserving the existing isolated workspace, path privacy, secret redaction, report schema, and rule behavior.
+Contain each JADX/Apktool invocation in a validated Linux session/process group, monitor the group's descendants and aggregate resources while it runs, and terminate/reap the owned group on any runtime boundary failure while preserving Milestone 4A output/workspace gates, privacy, schema, and rule behavior.
 
 ### In scope
 
-- Add one immutable, injectable `ResourceLimits` policy with production defaults for combined tool output, diagnostic tail, workspace entries, total bytes, and individual file bytes.
-- Stream merged stdout/stderr through a fixed-size binary reader into a capped workspace capture file and a capped in-memory diagnostic tail.
-- Give inherited output pipes a bounded non-blocking shutdown path so a descendant holding the writer open cannot deadlock RAMO.
-- Kill and reap a child immediately after output overflow is observed, while keeping timeout and output-limit outcomes distinct.
-- Audit each owned workspace iteratively after JADX and after Apktool, stopping at the first exceeded limit or unsafe object.
-- Count directories and regular files, reject symlinks and special files without following them, and fail closed on unexpected audit errors.
-- Abort later tool/analyzer stages on command resource failure or workspace audit failure, relying on the existing `TemporaryDirectory` lifecycle for cleanup.
-- Preserve existing report keys/types, rule IDs, report destinations, PathPrivacy, and SensitiveRedactor behavior.
-- Add focused standard-library `unittest` coverage using tiny synthetic limits, temporary files, mocks, and the running Python interpreter only.
+- Add one immutable, injectable runtime-containment policy with validated production defaults for group process count, aggregate RSS, aggregate CPU, sampling intervals, termination grace, and filesystem free space.
+- Gate production execution to Linux/Kali, with explicit test-backend injection only; unsupported production platforms fail before JADX or Apktool starts.
+- Start every tool with `start_new_session=True`, immediately validate its PGID, and ensure RAMO's own process group can never be signalled.
+- Monitor numeric `/proc` entries with bounded, robust stat parsing and aggregate same-group process count, RSS, and observed CPU time.
+- Reuse `audit_workspace()` periodically during tool execution and check the workspace filesystem's available space before launch and while running.
+- Terminate the complete validated group using bounded SIGTERM/SIGKILL/reap cleanup for timeout, output, runtime resource, workspace, free-space, and monitor failures.
+- Detect successful direct-parent exit with remaining same-group descendants as `runtime-descendant-leak`, terminate them, and never report clean success.
+- Pass one containment backend/policy per scan to both tool invocations, while creating a separate owned process group for each invocation.
+- Preserve ToolRun shape, report keys/types, rule IDs, postcondition audits, PathPrivacy, SensitiveRedactor, and Milestone 4A capture semantics.
+- Add portable mocked/unit tests and precisely skipped Linux live tests using only the running Python interpreter and small synthetic fixtures.
 
 ### Out of scope
 
-- Runtime child memory, CPU, process-count, filesystem-quota, cgroup, container, free-space, or workspace-size polling controls; these remain Milestone 4B.
-- Complete TOCTOU protection: a very fast child may temporarily write excessive workspace data before the postcondition audit runs.
-- Generic process sandboxing, new secret or PII patterns, rule correctness, Native/Flutter, signing, SBOM/CVE, SARIF, bilingual reporting, web, or dynamic analysis.
-- Report schema/version, rule IDs, report destinations, CLI flags, tool installation, or dependency changes.
-- Real APK, JADX, Apktool, private corpus, or network validation.
+- Cgroups, namespaces, seccomp, containers, AppArmor/SELinux, Windows Job Objects, privilege dropping, dedicated accounts, or network sandboxing.
+- Guaranteed control of descendants that successfully escape into a different session/process group.
+- Complete TOCTOU elimination or hard filesystem quotas; periodic workspace checks have a bounded overshoot window.
+- Rule, Manifest/Network, Native/Flutter, signing, SBOM/CVE, SARIF, bilingual reporting, web, or dynamic-analysis changes.
+- Report schema/version, rule IDs, report destinations, CLI flags, external tool installation, or dependency changes.
+- Real APK, JADX, Apktool, private corpus, network, or Kali runtime acceptance in the Windows authoring session.
 
 ### Current evidence
 
-- Safe APK Preflight already bounds declared archive metadata before external tools run.
+- Milestone 4A already provides bounded combined output/tails, direct-child timeout kill/reap, bounded inherited-pipe handling, iterative workspace postcondition audits, and stable resource reasons.
 - `temporary_scan_workspace()` owns unique per-scan JADX/Apktool directories and removes them on every context exit.
-- `run_command()` currently captures merged output to an unbounded temporary text file inside that workspace and retains its final 80 lines.
-- External-tool timeouts already kill and reap the direct child, but output overflow has no distinct failure state.
-- `scan_apk()` currently proceeds from JADX to Apktool and analysis without checking generated entry types or actual workspace sizes.
+- `run_command()` currently has one bounded control loop but launches without a new session and can only kill/reap the direct child.
+- Workspace limits currently run after each tool, so a still-running process can temporarily exceed them or consume critically low free space.
+- There is no current aggregate descendant count, RSS, or CPU monitor, and successful direct exit can leave same-group descendants behind.
 - PathPrivacy and SensitiveRedactor already sanitize terminal/TXT, exceptions, reports, ToolRun diagnostics, and Evidence Viewer output.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `core/resource_limits.py`, `core/commands.py`, `scanner.py` | Add the central policy/result mechanism, capped binary command capture, iterative workspace audit, and fail-closed scanner gates. |
-| Tests | `tests/test_resource_limits.py`, existing mocked scanner tests | Prove exact cap boundaries, kill/reap behavior, bounded tails/files, workspace policies, scanner stage blocking, privacy/redaction, cleanup, and compatibility. |
-| Reports/docs | `PLANS.md` | Record the bounded Milestone 4A design and its explicit Milestone 4B limitations. |
+| Code | `core/runtime_containment.py`, `core/commands.py`, `scanner.py` | Add the Linux backend and `/proc` monitor, integrate it into the bounded command loop, and enforce the per-scan platform/backend gate. |
+| Tests | `tests/test_runtime_containment.py`, `tests/test_resource_limits.py`, existing mocked scanner tests | Prove policy/parsing/decision behavior, stage blocking, privacy, Linux process-group cleanup, and regression compatibility with an explicit test backend. |
+| Reports/docs | `PLANS.md` | Record Milestone 4B's exact containment policy, supported runtime, verification, and honest limitations. |
 
 ### Security and privacy assumptions
 
-- APKs, extracted objects, tool output, and filesystem metadata remain untrusted; application code is never installed, imported, launched, or executed.
-- Only directories and regular files are valid generated workspace objects; links and special objects fail closed.
-- Tests use small synthetic bytes/files and temporary directories; no private corpus, real APK, external Android tool, or network is used.
-- Physical paths and raw diagnostic values remain internal; public failures and output tails continue through the established privacy/redaction boundary.
+- APKs, extracted objects, tool output, process metadata, and filesystem metadata remain untrusted; application code is never installed, imported, launched, or executed.
+- Kali Linux inside VirtualBox is the sole production runtime; Windows is an authoring/test host and cannot silently bypass containment.
+- Tests use small synthetic processes, bytes/files, temporary directories, mocks, and the current Python interpreter; no private corpus, real APK, Android tool, or network is used.
+- Physical `/proc`, workspace, repository, APK, and report paths plus diagnostic secrets remain internal; public failures continue through the established privacy/redaction boundary.
 
 ### Design decisions
 
-- Use integer byte constants and a frozen dataclass policy injectable at the command and scanner boundaries; do not add CLI configuration.
-- Merge stderr into stdout, read fixed-size binary chunks from a pipe, write no more than the capture allowance, and retain only the configured trailing bytes.
-- Treat the first byte beyond the cap as `tool-output-limit`, taking precedence over a simultaneous successful exit; kill/reap and join the reader before returning.
-- Keep timeout behavior separately classified as `timeout`, with the same direct-child kill/reap guarantee.
-- Traverse with a bounded stack of pending directory paths and one active `os.scandir()` context at a time, `stat(follow_symlinks=False)`, no recursive call stack or complete entry list, and immediate stop on failure.
-- Read the pipe non-blockingly in the controlling thread, drain already-available bytes for a small bounded grace period after direct-child exit, then close the owned read boundary and return a safe capture failure if an inherited writer prevents EOF.
-- Exclude the trusted workspace root itself from the entry count; count every contained directory and regular file, and conservatively double-count hard links.
-- Represent failures with stable reason codes and neutral messages containing no physical path or raw tool output.
-- Audit the full owned workspace after JADX and again after the Apktool step (including skipped Apktool paths) before collection or analysis.
+- Use only the Python standard library and a frozen runtime policy injectable at command/scanner boundaries; expose no CLI bypass.
+- Production defaults are 64 processes, 4 GiB configured RSS ceiling resolved to `min(4 GiB, floor(75% physical RAM))`, 1,800 aggregate CPU seconds, 0.20-second process sampling, 0.75-second workspace/free-space auditing, 1 GiB minimum free space, and a 0.50-second termination grace.
+- Determine owned-PGID membership with `os.getpgid()` before bounded detailed stat reads; unrelated processes (including legitimate `pgrp=0` records) are skipped, while owned `/proc/<pid>/stat` is parsed via the final `)` and fails closed if unreliable.
+- Track CPU monotonically per `(pid, starttime)` identity so observed CPU from exited members is retained; sum current RSS conservatively and count current processes in the owned PGID.
+- Keep output draining first in each loop, then runtime sampling, then wall timeout, then normal-exit handling: output overflow wins over runtime/timeout, runtime failures win over simultaneous timeout, and descendants win over normal success.
+- Use separate monotonic schedules to avoid tight full-tree audits; reuse the established workspace traversal rather than duplicating it.
+- Validate physical memory and free-space policy before spawn; any inability to establish or monitor the group fails closed with a stable neutral reason.
+- Use bounded SIGTERM, SIGKILL when members remain, direct-child reap, and bounded output cleanup—including attach-time failures after a successful new-session launch; never signal an invalid or RAMO-owned PGID.
+- Retain existing post-tool workspace audits even after successful runtime monitoring.
 
 ### Verification
 
-- Positive tests: below/exact tool caps and a normal workspace pass; scanner reaches later stages only after both audits.
-- Negative tests: cap-plus-one/noisy/timeout children, entry/total/file limits, internal/external symlinks, special files, and mocked stat/scandir errors fail with the correct code.
-- Boundary tests: capture and tail remain byte-bounded; output overflow and audit failure block later stages and workspace cleanup still occurs.
-- Shutdown tests: inherited writers cannot hold `run_command()` or a reader thread alive; deep traversal keeps at most one `scandir` handle open and closes it on success and failure.
-- Privacy tests: resource errors remove physical roots and output-tail display redacts a synthetic secret.
-- Regression tests: existing 90 PathPrivacy, redaction, workspace, preflight, schema, CLI, and raw-log tests remain green.
-- Required Windows checks: isolated-pycache compileall, focused resource tests, full unittest discovery, and complete diff/status inspection.
+- Portable tests: policy validation, unsupported-platform gate, stat parsing, snapshot/limit decisions, workspace/free-space failures, monitor-error cleanup, precedence, scanner stage blocking, and redaction/privacy.
+- Linux live tests: separate PGID, timeout/output/descendant/process/RSS/CPU/workspace termination, no capture residue, and workspace cleanup, with precise Windows skips and bounded fixtures.
+- Regression tests: exact output caps, inherited-pipe fallback, postcondition workspace audits, preflight, privacy, schema, CLI, and existing analyzer behavior remain green.
+- Required Windows checks: isolated-pycache compileall, focused runtime/resource tests, full unittest discovery, and complete diff/status inspection.
+- Kali live verification remains required from actual Kali output before acceptance can be claimed.
 
 ### Risks and rollback
 
-- Postcondition auditing cannot stop a fast child from temporarily consuming excessive disk before process exit; runtime disk containment remains Milestone 4B.
-- Direct-child termination does not yet impose memory, CPU, descendant-process, or OS quota controls.
-- Closing RAMO's inherited-pipe read boundary prevents capture deadlock but does not terminate descendant processes; process-tree containment remains Milestone 4B.
-- Filesystem objects can race after audit; this gate reduces exposure but is not a complete TOCTOU defense.
-- Roll back the policy module, command streaming path, scanner gates, and focused tests; no persisted data or schema migration is required.
+- Process groups are containment, not a complete sandbox: a descendant that successfully creates a different session/process group can escape this milestone's group signals.
+- Without cgroups, namespaces, seccomp, a container, or a restricted service account, RAMO cannot provide hard kernel-enforced resource or process-tree isolation.
+- Polling permits bounded overshoot between samples, and filesystem/process state can race after inspection; TOCTOU is reduced but not eliminated.
+- Aggregate RSS conservatively double-counts shared pages, while very short-lived processes may consume CPU between `/proc` samples before being observed.
+- Roll back the runtime module, command/scanner integration, focused tests, and this active plan; no persisted data or schema migration is involved.
 
 ### Done criteria
 
-- Combined captured tool output and diagnostic tail never exceed their configured byte caps, and output overflow is distinct from timeout with kill/reap cleanup.
-- Direct-child exit, timeout, and output overflow all end with a closed capture boundary and no surviving RAMO reader thread, even when a descendant inherited the writer.
-- Workspace audit stops at the first exceeded limit, rejects every link/special object, and converts unexpected traversal errors into `workspace-audit-error`.
-- JADX failures block Apktool/analyzers where required; Apktool failures block analyzers; owned workspaces and capture files are removed by existing lifecycles.
-- Existing report schema, ToolRun shape, rule IDs/findings, report destinations, PathPrivacy, SensitiveRedactor, and analyzer semantics remain intact.
-- Focused and full Windows-safe compile/test checks pass; Kali acceptance remains pending; no real APK, dependency, network, external Android tool, commit, or Milestone 4B containment is used.
+- Unsupported production platforms fail with `runtime-containment-unavailable` before external tools, while explicit test-backend injection remains internal-only.
+- Each Linux tool receives a new validated session/process group distinct from RAMO; every terminal boundary follows bounded group termination and direct-child reap.
+- Process count, aggregate current RSS, monotonic observed aggregate CPU, periodic workspace limits, and minimum free space stop the group with deterministic stable reasons.
+- A direct successful exit with live same-group descendants produces `runtime-descendant-leak`, performs cleanup, and cannot become success.
+- Existing output/tail/timeout semantics, postcondition audits, TemporaryDirectory cleanup, report schema, ToolRun shape, rule IDs, PathPrivacy, SensitiveRedactor, and analyzer behavior remain intact.
+- Focused and full Windows-safe checks pass; Linux live tests are present but only Kali output can establish runtime acceptance; no real APK, dependency, network, Android tool, commit, or later milestone is used.
 
 ## Goal
 

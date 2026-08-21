@@ -34,6 +34,7 @@ from ramo.core.resource_limits import (
 from ramo.models import DecompiledLayout, ToolRun
 from ramo.output import Output
 from ramo.scanner import scan_apk
+from ramo.tests.runtime_fakes import TestRuntimeContainment
 
 
 SYNTHETIC_SECRET = "SyntheticSecretForTestOnly"
@@ -119,6 +120,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     max_tool_output_bytes=output_cap,
                     max_tool_output_tail_bytes=tail_cap,
                 ),
+                runtime_containment=TestRuntimeContainment(),
             )
 
     def inherited_pipe_command(
@@ -201,6 +203,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     max_tool_output_bytes=257,
                     max_tool_output_tail_bytes=31,
                 ),
+                runtime_containment=TestRuntimeContainment(),
             )
 
         self.assertEqual(result.status, "resource-limit")
@@ -242,6 +245,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                 timeout_seconds=5,
                 cwd=self.root,
                 resource_limits=_limits(max_tool_output_bytes=64),
+                runtime_containment=TestRuntimeContainment(),
             )
 
         self.assertEqual(result.status, "resource-limit")
@@ -269,6 +273,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                 timeout_seconds=0.05,
                 cwd=self.root,
                 resource_limits=_limits(max_tool_output_bytes=64),
+                runtime_containment=TestRuntimeContainment(),
             )
 
         self.assertEqual(result.status, "timeout")
@@ -305,6 +310,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     max_tool_output_bytes=8,
                     max_tool_output_tail_bytes=64,
                 ),
+                runtime_containment=TestRuntimeContainment(),
             )
 
         self.assertEqual(result.status, "resource-limit")
@@ -335,6 +341,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     what="inherited-pipe synthetic child",
                     timeout_seconds=2,
                     cwd=workspace,
+                    runtime_containment=TestRuntimeContainment(),
                 )
         finally:
             self.release_descendant(stop, done)
@@ -366,6 +373,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     what="inherited-pipe timeout child",
                     timeout_seconds=0.3,
                     cwd=workspace,
+                    runtime_containment=TestRuntimeContainment(),
                 )
         finally:
             self.release_descendant(stop, done)
@@ -398,6 +406,7 @@ class ToolOutputLimitTests(unittest.TestCase):
                     timeout_seconds=2,
                     cwd=workspace,
                     resource_limits=_limits(max_tool_output_bytes=64),
+                    runtime_containment=TestRuntimeContainment(),
                 )
         finally:
             self.release_descendant(stop, done)
@@ -660,6 +669,7 @@ class ScannerResourceGateTests(unittest.TestCase):
             skip_apktool=False,
             resource_limits=limits,
             workspace_parent=self.workspace_parent,
+            runtime_containment=TestRuntimeContainment(),
         )
 
     @staticmethod

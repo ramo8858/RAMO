@@ -27,7 +27,16 @@ from ramo.constants import (
 from ramo.core.resource_limits import (
     DEFAULT_RESOURCE_LIMITS,
     TOOL_OUTPUT_LIMIT,
+    ResourceLimitError,
     ResourceLimits,
+)
+from ramo.core.runtime_containment import (
+    RUNTIME_MONITOR_ERROR,
+    RuntimeContainmentBackend,
+    RuntimeContainmentError,
+    RuntimeFailure,
+    choose_terminal_failure,
+    create_runtime_containment,
 )
 from ramo.models import ToolRun
 from ramo.output import Output
@@ -88,14 +97,64 @@ def _drain_available_output(
     return written, False, read_any, False
 
 
-def _kill_and_reap(proc: subprocess.Popen[bytes]) -> Optional[int]:
+def _kill_and_reap_direct(proc: subprocess.Popen[bytes]) -> Optional[int]:
     if proc.poll() is None:
         try:
             proc.kill()
         except OSError:
             if proc.poll() is None:
                 raise
-    return proc.wait()
+    return proc.wait(timeout=1.0)
+
+
+def _cleanup_after_failed_attach(
+    containment: RuntimeContainmentBackend,
+    proc: subprocess.Popen[bytes],
+    original_failure: RuntimeFailure,
+) -> tuple[RuntimeFailure, Optional[int]]:
+    """Delegate pre-monitor cleanup and fail closed if that cleanup is unreliable."""
+
+    try:
+        exit_code = containment.cleanup_failed_attach(proc)
+    except RuntimeContainmentError as exc:
+        try:
+            exit_code = _kill_and_reap_direct(proc)
+        except (OSError, subprocess.TimeoutExpired):
+            exit_code = proc.poll()
+        return exc.failure, exit_code
+    except Exception:
+        try:
+            exit_code = _kill_and_reap_direct(proc)
+        except (OSError, subprocess.TimeoutExpired):
+            exit_code = proc.poll()
+        return (
+            RuntimeFailure(
+                RUNTIME_MONITOR_ERROR,
+                "Runtime containment could not safely clean up after an attach failure.",
+            ),
+            exit_code,
+        )
+    return original_failure, exit_code
+
+
+def _resource_failure_run(
+    *,
+    what: str,
+    cmd: list[str],
+    start: float,
+    failure: RuntimeFailure,
+    exit_code: Optional[int] = None,
+    output_tail: Optional[list[str]] = None,
+) -> ToolRun:
+    return ToolRun(
+        name=what,
+        command=cmd,
+        status="resource-limit",
+        exit_code=exit_code,
+        duration_seconds=time.monotonic() - start,
+        output_tail=output_tail or [],
+        note=f"{failure.reason_code}: {failure.message}",
+    )
 
 
 def _tail_lines(raw_tail: bytearray) -> list[str]:
@@ -130,12 +189,45 @@ def run_command(
     timeout_seconds: int,
     cwd: Optional[Path] = None,
     resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
+    runtime_containment: Optional[RuntimeContainmentBackend] = None,
 ) -> ToolRun:
     out.c(COLOR_CYAN)
     out.line(f"[+] Running: {what}")
     out.c(COLOR_RESET)
     out.line(f"    $ {' '.join(out.redact_argv(cmd))}")
     start = time.monotonic()
+    workspace_root = Path(cwd) if cwd is not None else Path.cwd()
+    try:
+        containment = runtime_containment or create_runtime_containment()
+        containment.ensure_supported()
+        containment.prepare(workspace_root, resource_limits)
+        popen_kwargs = containment.popen_kwargs()
+    except ResourceLimitError as exc:
+        failure = RuntimeFailure(exc.result.reason_code, exc.result.message)
+        return _resource_failure_run(
+            what=what,
+            cmd=cmd,
+            start=start,
+            failure=failure,
+        )
+    except RuntimeContainmentError as exc:
+        return _resource_failure_run(
+            what=what,
+            cmd=cmd,
+            start=start,
+            failure=exc.failure,
+        )
+    except Exception:
+        return _resource_failure_run(
+            what=what,
+            cmd=cmd,
+            start=start,
+            failure=RuntimeFailure(
+                RUNTIME_MONITOR_ERROR,
+                "Runtime containment could not safely prepare the external tool.",
+            ),
+        )
+
     with tempfile.NamedTemporaryFile(
         mode="w+b",
         delete=False,
@@ -150,6 +242,7 @@ def run_command(
                 stderr=subprocess.STDOUT,
                 bufsize=0,
                 cwd=str(cwd) if cwd else None,
+                **popen_kwargs,
             )
         except FileNotFoundError:
             duration = time.monotonic() - start
@@ -162,8 +255,64 @@ def run_command(
                 note=f"missing executable: {cmd[0]}",
             )
 
+        try:
+            monitor = containment.attach(proc, workspace_root, resource_limits)
+        except RuntimeContainmentError as exc:
+            failure, exit_code = _cleanup_after_failed_attach(
+                containment,
+                proc,
+                exc.failure,
+            )
+            if proc.stdout is not None:
+                proc.stdout.close()
+            return _resource_failure_run(
+                what=what,
+                cmd=cmd,
+                start=start,
+                failure=failure,
+                exit_code=exit_code,
+            )
+        except Exception:
+            failure, exit_code = _cleanup_after_failed_attach(
+                containment,
+                proc,
+                RuntimeFailure(
+                    RUNTIME_MONITOR_ERROR,
+                    "Runtime containment could not safely attach to the external tool.",
+                ),
+            )
+            if proc.stdout is not None:
+                proc.stdout.close()
+            return _resource_failure_run(
+                what=what,
+                cmd=cmd,
+                start=start,
+                failure=failure,
+                exit_code=exit_code,
+            )
+
         if proc.stdout is None:
-            _kill_and_reap(proc)
+            try:
+                monitor.terminate_and_reap(proc)
+            except RuntimeContainmentError as exc:
+                return _resource_failure_run(
+                    what=what,
+                    cmd=cmd,
+                    start=start,
+                    failure=exc.failure,
+                    exit_code=proc.poll(),
+                )
+            except Exception:
+                return _resource_failure_run(
+                    what=what,
+                    cmd=cmd,
+                    start=start,
+                    failure=RuntimeFailure(
+                        RUNTIME_MONITOR_ERROR,
+                        "Runtime containment could not safely complete process cleanup.",
+                    ),
+                    exit_code=proc.poll(),
+                )
             duration = time.monotonic() - start
             return ToolRun(
                 name=what,
@@ -177,6 +326,8 @@ def run_command(
         timed_out = False
         output_limited = False
         capture_failed = False
+        runtime_failure: Optional[RuntimeFailure] = None
+        cleanup_failure: Optional[RuntimeFailure] = None
         exit_code: Optional[int] = None
         try:
             try:
@@ -205,12 +356,35 @@ def run_command(
                         break
 
                     now = time.monotonic()
+                    try:
+                        runtime_failure = monitor.check_due(now)
+                    except RuntimeContainmentError as exc:
+                        runtime_failure = exc.failure
+                    except Exception:
+                        runtime_failure = RuntimeFailure(
+                            RUNTIME_MONITOR_ERROR,
+                            "Runtime containment could not safely monitor the external tool.",
+                        )
+                    if runtime_failure is not None:
+                        break
+
                     if proc.poll() is None:
                         direct_exit_at = None
                         if now >= deadline:
                             timed_out = True
                             break
                     else:
+                        try:
+                            runtime_failure = monitor.check_after_direct_exit()
+                        except RuntimeContainmentError as exc:
+                            runtime_failure = exc.failure
+                        except Exception:
+                            runtime_failure = RuntimeFailure(
+                                RUNTIME_MONITOR_ERROR,
+                                "Runtime containment could not safely inspect tool descendants.",
+                            )
+                        if runtime_failure is not None:
+                            break
                         if eof:
                             break
                         if direct_exit_at is None:
@@ -223,7 +397,32 @@ def run_command(
                         time.sleep(_PROCESS_POLL_SECONDS)
         finally:
             try:
-                exit_code = _kill_and_reap(proc)
+                requires_group_termination = (
+                    state.overflow
+                    or timed_out
+                    or capture_failed
+                    or runtime_failure is not None
+                    or proc.poll() is None
+                )
+                if requires_group_termination:
+                    exit_code = monitor.terminate_and_reap(proc)
+                else:
+                    exit_code = monitor.reap_direct(proc)
+            except RuntimeContainmentError as exc:
+                cleanup_failure = exc.failure
+                try:
+                    exit_code = _kill_and_reap_direct(proc)
+                except (OSError, subprocess.TimeoutExpired):
+                    exit_code = proc.poll()
+            except Exception:
+                cleanup_failure = RuntimeFailure(
+                    RUNTIME_MONITOR_ERROR,
+                    "Runtime containment could not safely complete process cleanup.",
+                )
+                try:
+                    exit_code = _kill_and_reap_direct(proc)
+                except (OSError, subprocess.TimeoutExpired):
+                    exit_code = proc.poll()
             finally:
                 proc.stdout.close()
         if state.overflow:
@@ -231,7 +430,27 @@ def run_command(
 
         duration = time.monotonic() - start
         tail = _tail_lines(state.tail)
-        if output_limited:
+        terminal_failure = choose_terminal_failure(
+            failure
+            for failure in (
+                RuntimeFailure(
+                    TOOL_OUTPUT_LIMIT,
+                    "Combined stdout/stderr exceeded the configured byte limit.",
+                )
+                if output_limited
+                else None,
+                runtime_failure,
+                cleanup_failure,
+                RuntimeFailure(
+                    "timeout",
+                    f"The external tool exceeded {timeout_seconds} wall-clock seconds.",
+                )
+                if timed_out
+                else None,
+            )
+            if failure is not None
+        )
+        if terminal_failure is not None and terminal_failure.reason_code == TOOL_OUTPUT_LIMIT:
             out.c(COLOR_RED_BOLD)
             out.line(f"[!] {what} exceeded the configured output limit.")
             out.c(COLOR_RESET)
@@ -244,12 +463,9 @@ def run_command(
                 exit_code=exit_code,
                 duration_seconds=duration,
                 output_tail=tail,
-                note=(
-                    f"{TOOL_OUTPUT_LIMIT}: combined stdout/stderr exceeded "
-                    "the configured byte limit"
-                ),
+                note=f"{terminal_failure.reason_code}: {terminal_failure.message}",
             )
-        if timed_out:
+        if terminal_failure is not None and terminal_failure.reason_code == "timeout":
             out.c(COLOR_RED_BOLD)
             out.line(f"[!] {what} timed out after {timeout_seconds} seconds.")
             out.c(COLOR_RESET)
@@ -263,6 +479,20 @@ def run_command(
                 duration_seconds=duration,
                 output_tail=tail,
                 note=f"timeout after {timeout_seconds} seconds",
+            )
+        if terminal_failure is not None:
+            out.c(COLOR_RED_BOLD)
+            out.line(f"[!] {what} was stopped by a runtime resource boundary.")
+            out.c(COLOR_RESET)
+            for line in tail[-20:]:
+                out.line(f"    {out.external_text(line)}")
+            return _resource_failure_run(
+                what=what,
+                cmd=cmd,
+                start=start,
+                failure=terminal_failure,
+                exit_code=exit_code,
+                output_tail=tail,
             )
         if capture_failed:
             out.c(COLOR_RED_BOLD)
@@ -305,5 +535,5 @@ def run_command(
     finally:
         try:
             temp_path.unlink(missing_ok=True)
-        except Exception:
+        except OSError:
             pass

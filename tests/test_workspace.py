@@ -16,6 +16,7 @@ from ramo.core.workspace import _create_owned_child, temporary_scan_workspace
 from ramo.models import DecompiledLayout, ToolRun
 from ramo.output import Output
 from ramo.scanner import scan_apk
+from ramo.tests.runtime_fakes import TestRuntimeContainment
 
 
 class WorkspaceLifecycleTests(unittest.TestCase):
@@ -52,6 +53,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
             max_evidence=10,
             skip_apktool=False,
             workspace_parent=self.workspace_parent,
+            runtime_containment=TestRuntimeContainment(),
         )
 
     def scanner_patches(self, *, analyze_side_effect=None):
@@ -66,8 +68,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         calls: list[tuple[Path, list[str]]] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del what, timeout_seconds, resource_limits, runtime_containment
             workspace_root = Path(cwd)
             calls.append((workspace_root, cmd))
             if cmd[0] == "jadx":
@@ -140,8 +142,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             return self.tool_run("failed" if cmd[0] == "jadx" else "success")
 
@@ -162,8 +164,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             return self.tool_run("failed" if cmd[0] == "apktool" else "success")
 
@@ -184,8 +186,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             return self.tool_run("timeout" if cmd[0] == "jadx" else "success")
 
@@ -206,8 +208,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def raise_timeout(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del cmd, what, timeout_seconds, resource_limits
+        def raise_timeout(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del cmd, what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             raise TimeoutError("synthetic timeout")
 
@@ -229,8 +231,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del cmd, what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del cmd, what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             return self.tool_run()
 
@@ -254,8 +256,8 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         apk = self.write_valid_apk()
         roots: list[Path] = []
 
-        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None):
-            del cmd, what, timeout_seconds, resource_limits
+        def fake_run_command(_out, *, cmd, what, timeout_seconds, cwd=None, resource_limits=None, runtime_containment=None):
+            del cmd, what, timeout_seconds, resource_limits, runtime_containment
             roots.append(Path(cwd))
             return self.tool_run()
 
@@ -292,6 +294,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
                     what="synthetic tool",
                     timeout_seconds=1,
                     cwd=workspace.root,
+                    runtime_containment=TestRuntimeContainment(),
                 )
 
             self.assertEqual(result.status, "success")
@@ -322,6 +325,7 @@ class WorkspaceLifecycleTests(unittest.TestCase):
                     what="synthetic tool",
                     timeout_seconds=0.05,
                     cwd=workspace.root,
+                    runtime_containment=TestRuntimeContainment(),
                 )
 
             self.assertEqual(result.status, "timeout")

@@ -37,10 +37,16 @@ from ramo.core.path_privacy import (
 )
 from ramo.core.resource_limits import (
     DEFAULT_RESOURCE_LIMITS,
-    TOOL_OUTPUT_LIMIT,
+    RESOURCE_LIMIT_REASON_CODES,
     ResourceLimitError,
     ResourceLimits,
     audit_workspace,
+)
+from ramo.core.runtime_containment import (
+    RUNTIME_MONITOR_ERROR,
+    RUNTIME_REASON_CODES,
+    RuntimeContainmentBackend,
+    create_runtime_containment,
 )
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.core.workspace import temporary_scan_workspace
@@ -265,12 +271,15 @@ def scan_apk(
     preflight_limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
     resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
     workspace_parent: Optional[Path] = None,
+    runtime_containment: Optional[RuntimeContainmentBackend] = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
     apk_path = apk_path.expanduser()
     preflight = preflight_apk(apk_path, limits=preflight_limits)
     if not preflight.ok:
         raise ApkPreflightError(preflight)
     apk_path = apk_path.resolve(strict=True)
+    containment = runtime_containment or create_runtime_containment()
+    containment.ensure_supported()
 
     slug = safe_output_slug(apk_path.stem)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -343,12 +352,16 @@ def scan_apk(
                 timeout_seconds=timeout_seconds,
                 cwd=workspace.root,
                 resource_limits=resource_limits,
+                runtime_containment=containment,
             )
             report.tool_runs.append(jadx_run)
             if jadx_run.status == "resource-limit":
+                reason_code = jadx_run.note.partition(":")[0].strip()
+                if reason_code not in RESOURCE_LIMIT_REASON_CODES | RUNTIME_REASON_CODES:
+                    reason_code = RUNTIME_MONITOR_ERROR
                 raise ResourceLimitError(
-                    TOOL_OUTPUT_LIMIT,
-                    "An external analysis tool exceeded the configured output limit.",
+                    reason_code,
+                    "An external analysis tool crossed a configured safety boundary.",
                 )
             if jadx_run.status != "success":
                 report.partial_scan = True
@@ -374,12 +387,16 @@ def scan_apk(
                     timeout_seconds=timeout_seconds,
                     cwd=workspace.root,
                     resource_limits=resource_limits,
+                    runtime_containment=containment,
                 )
                 report.tool_runs.append(apktool_run)
                 if apktool_run.status == "resource-limit":
+                    reason_code = apktool_run.note.partition(":")[0].strip()
+                    if reason_code not in RESOURCE_LIMIT_REASON_CODES | RUNTIME_REASON_CODES:
+                        reason_code = RUNTIME_MONITOR_ERROR
                     raise ResourceLimitError(
-                        TOOL_OUTPUT_LIMIT,
-                        "An external analysis tool exceeded the configured output limit.",
+                        reason_code,
+                        "An external analysis tool crossed a configured safety boundary.",
                     )
                 if apktool_run.status != "success":
                     report.partial_scan = True

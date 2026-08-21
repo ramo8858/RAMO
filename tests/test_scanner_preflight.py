@@ -12,6 +12,7 @@ from unittest.mock import patch
 from ramo.core.ingestion import DEFAULT_APK_PREFLIGHT_LIMITS, ApkPreflightError
 from ramo.models import DecompiledLayout, ToolRun
 from ramo.scanner import scan_apk
+from ramo.tests.runtime_fakes import TestRuntimeContainment
 
 
 class ScannerPreflightTests(unittest.TestCase):
@@ -35,6 +36,10 @@ class ScannerPreflightTests(unittest.TestCase):
             timeout_seconds=30,
             max_evidence=10,
             skip_apktool=skip_apktool,
+            runtime_containment=kwargs.pop(
+                "runtime_containment",
+                TestRuntimeContainment(),
+            ),
             **kwargs,
         )
 
