@@ -8,9 +8,15 @@ scanner.py can write the JSON output next to the HTML/TXT reports.
 from __future__ import annotations
 
 from dataclasses import asdict
+from typing import Optional
 
+from ramo.core.path_privacy import PathPrivacy, public_report_copy
 from ramo.models import ReportModel
 
 
-def report_to_dict(report: ReportModel) -> dict:
-    return asdict(report)
+def report_to_dict(
+    report: ReportModel,
+    path_privacy: Optional[PathPrivacy] = None,
+) -> dict:
+    """Serialize a public copy; never expose the live model's physical paths."""
+    return asdict(public_report_copy(report, path_privacy))

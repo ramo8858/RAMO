@@ -12,6 +12,7 @@ from typing import Optional
 
 from ramo.constants import TOOL_NAME
 from ramo.core.commands import is_linux, tool_exists
+from ramo.core.path_privacy import portable_filename, safe_error_message
 from ramo.scanner import ensure_dir, iter_apks_in_dir, scan_apk
 
 
@@ -44,15 +45,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("[!] Missing required tool: jadx")
         return 2
 
-    out_base = Path(args.out).expanduser().resolve()
-    ensure_dir(out_base)
-
     success_count = 0
     failure_count = 0
     failure_items: list[str] = []
 
     try:
+        out_base = Path(args.out).expanduser().resolve()
+        ensure_dir(out_base)
         if args.apk_path:
+            apk_label = portable_filename(args.apk_path, "apk")
             try:
                 ok, _, _, _ = scan_apk(
                     Path(args.apk_path),
@@ -67,15 +68,17 @@ def main(argv: Optional[list[str]] = None) -> int:
                 failure_count += 0 if ok else 1
             except Exception as exc:
                 failure_count += 1
-                failure_items.append(f"{args.apk_path}: {exc}")
-                print(f"[!] Scan failed: {exc}")
+                public_error = safe_error_message(exc)
+                failure_items.append(f"{apk_label}: {public_error}")
+                print(f"[!] Scan failed for {apk_label}: {public_error}")
         else:
             apks = iter_apks_in_dir(Path(args.apk_dir))
             if not apks:
-                print(f"[!] No APK files found under: {args.apk_dir}")
+                print("[!] No APK files found under the provided directory.")
                 return 2
             for idx, apk in enumerate(apks, start=1):
-                print(f"\n[+] ({idx}/{len(apks)}) Scanning: {apk}")
+                apk_label = portable_filename(apk, "apk")
+                print(f"\n[+] ({idx}/{len(apks)}) Scanning: {apk_label}")
                 try:
                     ok, _, _, _ = scan_apk(
                         apk,
@@ -90,8 +93,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                     failure_count += 0 if ok else 1
                 except Exception as exc:
                     failure_count += 1
-                    failure_items.append(f"{apk}: {exc}")
-                    print(f"[!] Scan failed for {apk}: {exc}")
+                    public_error = safe_error_message(exc)
+                    failure_items.append(f"{apk_label}: {public_error}")
+                    print(f"[!] Scan failed for {apk_label}: {public_error}")
 
         print("\n[+] Batch summary")
         print("-" * 82)
@@ -105,3 +109,6 @@ def main(argv: Optional[list[str]] = None) -> int:
     except KeyboardInterrupt:
         print("\n[!] Interrupted by user.")
         return 130
+    except Exception as exc:
+        print(f"[!] RAMO failed: {safe_error_message(exc)}")
+        return 1

@@ -2,77 +2,82 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Isolated Per-Scan Workspace Lifecycle
+## Active plan: Default Host/Workspace Path Privacy
 
 ### Goal
 
-Give every accepted `scan_apk()` invocation an isolated, OS-temporary extraction workspace whose JADX/Apktool children cannot escape it and which is removed deterministically after success, tool failure, timeout, or analysis exception.
+Keep absolute APK, host, repository, output, and temporary-workspace paths available to RAMO's internal analysis while exposing only deterministic logical labels at terminal, error, JSON, HTML, and evidence-viewer boundaries.
 
 ### In scope
 
-- Add a small standard-library workspace context manager under `core/`.
-- Create fixed `jadx` and `apktool` child paths beneath a unique per-scan root.
-- Run external tools with the per-scan root as their working directory.
-- Keep requested TXT/HTML/JSON reports at the existing `out_base` destination and generate them before workspace cleanup.
-- Add `unittest` coverage using synthetic APKs and mocked external-tool boundaries only.
+- Add one standard-library path-privacy helper with portable Windows, UNC, and POSIX classification.
+- Map evidence beneath the owned extraction roots to `jadx/...` or `apktool/...`, and map the input APK to its safe filename only.
+- Sanitize report copies, console lines, command displays, tool output, evidence viewers, and CLI errors without changing internal physical paths.
+- Keep independently supplied raw log lines out of HTML entirely, and sanitize path-bearing Finding free text at the public-copy boundary.
+- Keep all existing report keys/types and report destinations unchanged.
+- Add focused `unittest` coverage with synthetic paths, files, APK fixtures, and mocked tool boundaries only.
 
 ### Out of scope
 
-- Report/evidence redaction or schema changes.
+- Generic secret, credential, endpoint, or evidence-value redaction.
+- Report schema/version changes or report-destination changes.
 - Disk quotas, output-size or memory limits, process sandboxing, and TOCTOU remediation.
 - Rule, Native/Flutter, signing, SBOM, CVE, SARIF, web, or dynamic-analysis changes.
-- CLI redesign or tool installation/version changes.
+- Tool installation/version changes or real APK execution.
 
 ### Current evidence
 
-- `scanner.py` currently puts timestamped JADX and Apktool directories directly beneath caller-selected `out_base` and never removes them.
-- External tools currently inherit the caller's working directory because `run_command(..., cwd=None)` is used.
-- Local `DecompiledLayout`, `AnalysisContext`, and `ReportModel` objects retain extracted-file path strings only for the lifetime of a scan; no module-global scanner state reuses them.
-- Command output capture already uses an OS temporary file and unlinks it in `finally`, but it is not owned by the per-scan workspace.
+- `scanner.py` prints the resolved APK and output paths, while command display exposes the resolved APK and workspace destinations.
+- `ReportModel`, manifest/network models, `ToolRun`, and `Evidence` retain physical strings that serialize directly into JSON and HTML.
+- Console finding emission formats `Evidence.path` directly; CLI failure and batch messages format raw arguments and exceptions directly.
+- Evidence viewers display the raw source path, embed it in HTML data attributes through the main report, and derive viewer names from it.
+- The accepted workspace lifecycle already supplies trusted `jadx` and `apktool` roots suitable for deterministic public mapping.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `core/workspace.py`, `scanner.py`, `core/commands.py` | Own a unique temporary root, contain tool destinations, set tool cwd, and clean on every exit path. |
-| Tests | `tests/test_workspace.py` | Prove uniqueness, containment, cleanup, non-reuse, default location, and mocked-tool behavior. |
-| Reports/docs | `PLANS.md` | Record this bounded lifecycle implementation; do not change report fields or rule semantics. |
+| Code | `core/path_privacy.py`, `output.py`, `scanner.py`, `cli.py`, reporters | Centralize logical labels and apply them only at public boundaries. |
+| Tests | `tests/test_path_privacy.py` | Prove cross-platform mapping, fail-closed behavior, report/HTML/console/error privacy, and retained physical file access. |
+| Reports/docs | `PLANS.md` | Record this bounded privacy implementation without changing report schema or rule semantics. |
 
 ### Security and privacy assumptions
 
-- APKs and extracted files remain untrusted; application code is never executed by RAMO.
-- Production defaults use the operating system temporary location, not the repository, shared folder, or caller output directory.
-- Tests use synthetic ZIP/APK fixtures and mocks; no private corpus, external tool, or network access is used.
-- Final requested reports remain outside the temporary workspace and are written before cleanup.
+- APKs and extracted files remain untrusted; application code is never installed, imported, launched, or executed.
+- Physical paths remain internal and are needed for parser/search file access and subprocess argument lists.
+- Tests use synthetic paths/files and mocks; no private corpus, real external tool, or network access is used.
+- Privacy is limited to filesystem paths; secret/evidence-value redaction remains a separate task.
 
 ### Design decisions
 
-- Use `tempfile.TemporaryDirectory` as the ownership and cleanup boundary; never recursively delete a caller-supplied path.
-- Use fixed child names and containment validation before constructing tool commands.
-- Inject only an optional parent for deterministic tests; RAMO still creates and owns the unique child directory.
-- Put command-output capture under the tool cwd when supplied, so a failed unlink is still covered by workspace cleanup.
-- Keep report generation inside the workspace context so evidence viewers can read extracted sources before cleanup.
+- Use lexical portable path handling rather than host-dependent `Path` semantics so Windows and POSIX strings map consistently on either OS.
+- Keep the live `ReportModel`, `DecompiledLayout`, and evidence paths physical; build a deep public report copy before serialization.
+- Map only contained descendants of trusted roots, reject traversal, and return a neutral label for unknown absolute paths.
+- Protect only explicit web/Android logical URI schemes; local `file:` and `jar:file:` filesystem URIs fail closed to a neutral label.
+- Give console output a sanitizer callback and give CLI errors a safe formatter that preserves stable reason codes while suppressing path-bearing exception details.
+- Generate evidence viewers from physical sources before workspace cleanup, but display and link by logical labels only.
 
 ### Verification
 
-- Positive tests: two scans get distinct contained paths; successful scans clean their roots while reports remain outside.
-- Negative tests: JADX failure, Apktool failure, timeout/raised tool exception, and analysis exception all clean the owned root.
-- Regression tests: no previous marker is visible to a later scan; default workspace is outside repository/current directory; existing preflight tests remain unchanged.
-- Manual inspection: verify both tool output arguments and both tool cwd values use the active workspace, and review all persistent path-bearing state.
+- Positive tests: Windows/POSIX APK filename labels and deterministic JADX/Apktool logical descendants.
+- Negative tests: UNC, repository/shared/temp prefixes, traversal, unknown absolute paths, and path-bearing exceptions fail closed.
+- Regression tests: JSON, HTML, console, and evidence viewers contain logical paths but no physical roots; internal files remain readable; all existing tests pass.
+- Reporter-boundary tests: direct raw-log input remains unrendered, and Finding title/description/recommendation/references cannot bypass path privacy while URLs and narrowly approved Android application paths remain intact.
+- Manual inspection: review serialized fields, HTML attributes/titles, terminal commands, error paths, and the complete diff.
 
 ### Risks and rollback
 
-- Reports still contain the existing evidence/path representation; privacy/redaction is explicitly deferred.
-- Python and external tools may create artifacts outside RAMO's requested destinations independently; process sandboxing is out of scope.
-- Roll back only the workspace module and its scanner/command integration; no data or schema migration is required.
+- Arbitrary secret values and APK-derived sensitive text are not redacted by this boundary.
+- Third-party tools may emit unusual path formats that require future classifier extensions; known physical roots remain deterministically replaced.
+- Roll back the privacy helper and its boundary integrations; no data or schema migration is required.
 
 ### Done criteria
 
-- Every tool destination is a validated descendant of one unique per-scan workspace.
-- Workspace cleanup is proven for success, tool failure/timeout/exception, and analysis exception paths.
-- Default creation does not use the repository or current directory, and cleanup never targets a caller-owned parent.
-- Existing reports and scanner result semantics remain intact; preflight tests still pass.
-- Windows-safe checks pass; Kali acceptance remains pending; no real APK, dependency, network, or commit is used.
+- Default terminal, CLI error, JSON, HTML, and evidence-viewer output contains no absolute APK/workspace/repository/output path.
+- Extracted evidence retains safe useful `jadx/...` and `apktool/...` identity; unknown absolute paths use a neutral label with no `..`.
+- Internal analysis and tool invocation still receive usable physical paths.
+- Existing report keys/types, rule IDs, findings, report destinations, and scanner result semantics remain intact.
+- Windows-safe compile/test checks pass; Kali acceptance remains pending; no real APK, dependency, network, or commit is used.
 
 ## Goal
 

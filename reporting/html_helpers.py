@@ -41,9 +41,9 @@ EVIDENCE_VIEWER_DIR = "evidence_viewer"
 def evidence_viewer_filename_for_path(raw_path: str) -> str:
     """Return the deterministic HTML viewer filename for an evidence path.
 
-    The filename is based on a safe basename plus a hash of the full absolute
+    The filename is based on a safe basename plus a hash of the public logical
     path. This avoids collisions when two decompiled files share the same name
-    in different packages/directories.
+    in different packages/directories without encoding a physical path.
     """
     raw_path = raw_path or ""
     try:
@@ -271,8 +271,8 @@ def render_evidence_block(finding: Finding) -> str:
     Each evidence row keeps the file path and the eye-button in one horizontal
     row. The eye-button points to the generated HTML evidence viewer and, when
     Evidence.line_no is available, jumps directly to that line using #L<number>.
-    The raw source path is still stored in data-path as a fallback for browsers
-    that block the generated viewer popup.
+    The public logical source label is also stored in ``data-path`` as a
+    non-sensitive fallback for browsers that block the generated viewer popup.
     """
     if not finding.evidences:
         return (

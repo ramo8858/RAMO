@@ -87,7 +87,7 @@ def run_command(
             out.line(f"[!] {what} timed out after {timeout_seconds} seconds.")
             out.c(COLOR_RESET)
             for line in tail[-20:]:
-                out.line(f"    {line}")
+                out.line(f"    {out.external_text(line)}")
             return ToolRun(name=what, command=cmd, status="timeout", duration_seconds=duration, output_tail=tail, note=f"timeout after {timeout_seconds} seconds")
         if exit_code == 0:
             out.c(COLOR_GREEN)
@@ -98,7 +98,7 @@ def run_command(
         out.line(f"[!] {what} failed with exit code {exit_code}.")
         out.c(COLOR_RESET)
         for line in tail[-20:]:
-            out.line(f"    {line}")
+            out.line(f"    {out.external_text(line)}")
         return ToolRun(name=what, command=cmd, status="failed", exit_code=exit_code, duration_seconds=duration, output_tail=tail)
     finally:
         try:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from ramo.constants import (
     COLOR_RED_BOLD,
@@ -24,9 +24,20 @@ from ramo.constants import (
 # [ SECTION: OUTPUT LOGGER ]
 # ====================================================================
 class Output:
-    def __init__(self, *, enable_color: bool = True, txt_path: Optional[Path] = None):
+    def __init__(
+        self,
+        *,
+        enable_color: bool = True,
+        txt_path: Optional[Path] = None,
+        text_sanitizer: Optional[Callable[[str], str]] = None,
+        external_text_sanitizer: Optional[Callable[[str], str]] = None,
+        path_formatter: Optional[Callable[[str], str]] = None,
+    ):
         self.enable_color = enable_color and sys.stdout.isatty()
         self.txt_path = txt_path
+        self._text_sanitizer = text_sanitizer or (lambda text: text)
+        self._external_text_sanitizer = external_text_sanitizer or self._text_sanitizer
+        self._path_formatter = path_formatter or (lambda path: path)
         self.raw_lines: list[str] = []
         self._txt_fp = None
         if txt_path is not None:
@@ -38,6 +49,7 @@ class Output:
             print(text, end="", flush=True)
 
     def line(self, text: str = "") -> None:
+        text = self._text_sanitizer(str(text))
         print(text)
         self.raw_lines.append(text)
         if self._txt_fp is not None:
@@ -45,6 +57,12 @@ class Output:
 
     def hr(self, ch: str = "-", n: int = 82) -> None:
         self.line(ch * n)
+
+    def external_text(self, text: str) -> str:
+        return self._external_text_sanitizer(str(text))
+
+    def path_label(self, path: str) -> str:
+        return self._path_formatter(str(path))
 
     def close(self) -> None:
         if self._txt_fp is not None:

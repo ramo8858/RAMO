@@ -24,10 +24,11 @@ class Evidence:
     source_type: str
     group: str = ""
 
-    def grep_like(self) -> str:
+    def grep_like(self, display_path: Optional[str] = None) -> str:
+        path = self.path if display_path is None else display_path
         if self.line_no is None:
-            return f"{self.path}: {self.snippet}"
-        return f"{self.path}:{self.line_no}:{self.snippet}"
+            return f"{path}: {self.snippet}"
+        return f"{path}:{self.line_no}:{self.snippet}"
 
 
 @dataclass

@@ -18,7 +18,10 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
 
     def summarize(rule_id: str, title: str, evidences: Sequence[Evidence]) -> None:
         file_count = len({ev.path for ev in evidences if ev.path})
-        sample = "; ".join(ev.grep_like() for ev in list(dedupe_evidences(evidences))[:3])
+        sample = "; ".join(
+            ctx.public_evidence_text(ev)
+            for ev in list(dedupe_evidences(evidences))[:3]
+        )
         ctx.add_note(f"[{rule_id}] {title}: observed {len(evidences)} evidence lines across {file_count} files. Sample: {sample}")
 
     root_groups_text = {

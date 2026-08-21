@@ -8,8 +8,9 @@ Moved from RAMO_V5.py section:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from typing import Sequence
+from typing import Optional, Sequence
 
+from ramo.core.path_privacy import PathPrivacy, public_report_copy
 from ramo.models import Evidence, Finding, ReportModel
 from ramo.core.context import score_finding
 from ramo.reporting.html_helpers import (
@@ -31,7 +32,17 @@ from ramo.reporting.html_helpers import (
 )
 
 
-def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
+def build_html_report(
+    report: ReportModel,
+    raw_log_lines: Sequence[str],
+    path_privacy: Optional[PathPrivacy] = None,
+) -> str:
+    boundary = path_privacy or PathPrivacy(
+        apk_path=report.apk_path,
+        output_root=report.output_base,
+    )
+    report = public_report_copy(report, boundary)
+    del raw_log_lines  # Retained in the API only; raw logs are intentionally not serialized.
     findings_sorted = sorted(report.findings, key=score_finding, reverse=True)
 
     # Aggregations (computed once, reused by metrics, methodology, sidebar).
@@ -231,9 +242,8 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
         "</section>"
     )
 
-    # ----- Raw log section was removed by request -----
-    # The raw_log_lines argument is retained in the signature for backward
-    # compatibility with scan_apk() but is no longer rendered into the report.
+    # ----- Raw log section intentionally omitted -----
+    # raw_log_lines remains in the signature for backward compatibility only.
     # ----- Print-only cover page -----
     # This is hidden on-screen via .print-cover{display:none} and revealed only
     # under @media print (see CSS). It gives the printed PDF a proper title

@@ -30,6 +30,11 @@ from ramo.core.ingestion import (
     preflight_apk,
 )
 from ramo.core.layout import collect_layout
+from ramo.core.path_privacy import (
+    PathPrivacy,
+    portable_filename,
+    safe_error_message,
+)
 from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout
 from ramo.reporting.json_reporter import report_to_dict
@@ -80,15 +85,21 @@ def iter_evidence_source_paths(report: ReportModel) -> list[str]:
     return paths
 
 
-def build_evidence_viewer_html(report: ReportModel, raw_path: str) -> str:
+def build_evidence_viewer_html(
+    report: ReportModel,
+    raw_path: str,
+    path_privacy: Optional[PathPrivacy] = None,
+) -> str:
     """Build a self-contained HTML source viewer for one evidence file.
 
     Every rendered source line receives an id in the form L<number>, so links
     such as evidence_viewer/file.html#L120 open the viewer and jump directly to
     line 120.
     """
+    privacy = path_privacy or PathPrivacy(apk_path=report.apk_path)
     source_path = Path(raw_path).expanduser()
-    title = source_path.name or "Evidence source"
+    public_path = privacy.public_path(raw_path)
+    title = portable_filename(public_path, "Evidence source")
     size_text = "-"
     body_html = ""
     notice_html = ""
@@ -125,19 +136,19 @@ def build_evidence_viewer_html(report: ReportModel, raw_path: str) -> str:
                         "<code>{line}</code>"
                         "</div>".format(
                             line_no=line_no,
-                            line=html_escape(line),
+                            line=html_escape(privacy.sanitize_text(line)),
                         )
                         for line_no, line in enumerate(lines, start=1)
                     )
         else:
             body_html = (
                 "<div class='notice warning'>The original evidence file was not found "
-                "at report generation time. The raw path is still shown below.</div>"
+                "at report generation time.</div>"
             )
     except OSError as exc:
         body_html = (
             "<div class='notice warning'>RAMO could not read this evidence file: "
-            f"{html_escape(exc)}</div>"
+            f"{html_escape(safe_error_message(exc, privacy))}</div>"
         )
 
     css = """
@@ -188,7 +199,7 @@ code{display:block;white-space:pre;padding:4px 12px;font-family:ui-monospace,SFM
         f"<span>APK: {html_escape(report.apk_name or '-')}</span>"
         f"<span>Size: {html_escape(size_text)}</span>"
         "</div>"
-        f"<div class='small path'>{html_escape(raw_path)}</div>"
+        f"<div class='small path'>{html_escape(public_path)}</div>"
         "</div>"
         "<main class='wrap'>"
         f"{notice_html}"
@@ -199,7 +210,11 @@ code{display:block;white-space:pre;padding:4px 12px;font-family:ui-monospace,SFM
     )
 
 
-def write_evidence_viewers(report: ReportModel, html_path: Path) -> int:
+def write_evidence_viewers(
+    report: ReportModel,
+    html_path: Path,
+    path_privacy: Optional[PathPrivacy] = None,
+) -> int:
     """Create source-viewer HTML files beside the main HTML report.
 
     Returns the number of viewer files written. The main report links to these
@@ -211,10 +226,12 @@ def write_evidence_viewers(report: ReportModel, html_path: Path) -> int:
     viewer_dir = html_path.parent / EVIDENCE_VIEWER_DIR
     ensure_dir(viewer_dir)
     written = 0
+    privacy = path_privacy or PathPrivacy(apk_path=report.apk_path)
     for raw_path in source_paths:
-        viewer_path = viewer_dir / evidence_viewer_filename_for_path(raw_path)
+        public_path = privacy.public_path(raw_path)
+        viewer_path = viewer_dir / evidence_viewer_filename_for_path(public_path)
         viewer_path.write_text(
-            build_evidence_viewer_html(report, raw_path),
+            build_evidence_viewer_html(report, raw_path, privacy),
             encoding="utf-8",
             errors="ignore",
         )
@@ -247,7 +264,21 @@ def scan_apk(
     html_path = out_base / f"RAMO_{slug}_{stamp}.html" if enable_log else None
     json_path = out_base / f"RAMO_{slug}_{stamp}.json" if enable_log else None
 
-    out = Output(enable_color=not no_color, txt_path=txt_path)
+    path_privacy = PathPrivacy(
+        apk_path=apk_path,
+        output_root=out_base,
+        repository_root=Path(__file__).resolve().parent,
+    )
+    out = Output(
+        enable_color=not no_color,
+        txt_path=txt_path,
+        text_sanitizer=path_privacy.sanitize_text,
+        external_text_sanitizer=lambda text: path_privacy.sanitize_text(
+            text,
+            external=True,
+        ),
+        path_formatter=path_privacy.public_path,
+    )
     banner(out)
     start = time.time()
     started_at = str(datetime.now())
@@ -268,6 +299,11 @@ def scan_apk(
         with temporary_scan_workspace(parent=workspace_parent) as workspace:
             jadx_dir = workspace.jadx_dir
             apktool_dir = workspace.apktool_dir
+            path_privacy.bind_workspace(
+                workspace_root=workspace.root,
+                jadx_root=jadx_dir,
+                apktool_root=apktool_dir,
+            )
 
             out.line(f"[+] Scan started at: {started_at}")
             out.line(f"[+] APK path: {apk_path}")
@@ -332,9 +368,21 @@ def scan_apk(
             out.line(f"[+] Partial scan: {report.partial_scan}")
 
             if enable_log and html_path and json_path:
-                viewer_count = write_evidence_viewers(report, html_path)
-                html_path.write_text(build_html_report(report, out.raw_lines), encoding="utf-8", errors="ignore")
-                json_path.write_text(json.dumps(report_to_dict(report), ensure_ascii=False, indent=2), encoding="utf-8", errors="ignore")
+                viewer_count = write_evidence_viewers(report, html_path, path_privacy)
+                html_path.write_text(
+                    build_html_report(report, out.raw_lines, path_privacy),
+                    encoding="utf-8",
+                    errors="ignore",
+                )
+                json_path.write_text(
+                    json.dumps(
+                        report_to_dict(report, path_privacy),
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                    errors="ignore",
+                )
                 out.line(f"[+] TXT report: {txt_path}")
                 out.line(f"[+] HTML report: {html_path}")
                 out.line(f"[+] JSON report: {json_path}")
@@ -349,5 +397,5 @@ def scan_apk(
 def iter_apks_in_dir(root: Path) -> list[Path]:
     root = root.expanduser().resolve()
     if not root.exists() or not root.is_dir():
-        raise FileNotFoundError(f"Provided directory does not exist: {root}")
+        raise FileNotFoundError("Provided APK directory does not exist.")
     return sorted([path for path in root.rglob("*.apk") if path.is_file()], key=lambda p: str(p))

@@ -360,7 +360,7 @@ class AnalysisContext:
         if finding.tags:
             self.out.line(f"    Tags: {', '.join(finding.tags)}")
         for evidence in finding.evidences:
-            self.out.line(f"    - {evidence.grep_like()}")
+            self.out.line(f"    - {self.public_evidence_text(evidence)}")
         if finding.truncated_evidence_count:
             self.out.line(f"    - ... {finding.truncated_evidence_count} additional evidence lines omitted by --max-evidence")
         self.out.line(f"    Recommendation: {finding.recommendation}")
@@ -368,6 +368,9 @@ class AnalysisContext:
             self.out.line("    References:")
             for ref in finding.references:
                 self.out.line(f"      - {ref}")
+
+    def public_evidence_text(self, evidence: Evidence) -> str:
+        return evidence.grep_like(self.out.path_label(evidence.path))
 
 
 def evidence_note(path: str, message: str, source_type: str = "note") -> Evidence:
