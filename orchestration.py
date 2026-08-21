@@ -104,6 +104,7 @@ def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *
     run_v6_platform_rules(ctx)
     run_v7_code_quality_rules(ctx)
     run_v8_resilience_rules(ctx)
+    ctx.emit_check_results()
 
     severity_counts = Counter(f.severity for f in report.findings)
     status_counts = Counter(f.status for f in report.findings)

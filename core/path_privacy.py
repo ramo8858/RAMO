@@ -11,10 +11,11 @@ from __future__ import annotations
 import copy
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 from ramo.models import ReportModel
+from ramo.core.check_results import ordered_check_results
 from ramo.core.sensitive_redaction import SensitiveRedactor
 
 
@@ -383,6 +384,18 @@ def public_report_copy(
     )
     public.warnings = redact_values(report.warnings, external=True)
     public.notes = redact_values(report.notes, external=True)
+
+    public.check_results = [
+        replace(
+            internal_result,
+            reason_code=public_text(internal_result.reason_code, external=True),
+            coverage_notes=tuple(
+                public_text(note, external=True)
+                for note in internal_result.coverage_notes
+            ),
+        )
+        for internal_result in ordered_check_results(report.check_results)
+    ]
 
     for public_tool, internal_tool in zip(public.tool_runs, report.tool_runs):
         public_tool.command = redactor.redact_argv(

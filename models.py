@@ -10,6 +10,7 @@ Moved from RAMO_V5.py sections:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Optional
 
 
@@ -62,6 +63,31 @@ class Finding:
     @property
     def file_count(self) -> int:
         return len({ev.path for ev in self.evidences if ev.path})
+
+
+class CheckOutcome(str, Enum):
+    """Canonical outcome of one security-rule check."""
+
+    FAIL = "FAIL"
+    REVIEW = "REVIEW"
+    PASS = "PASS"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    UNKNOWN = "UNKNOWN"
+    ERROR = "ERROR"
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """Deterministic, serializable decision metadata for one registered rule."""
+
+    rule_id: str
+    outcome: CheckOutcome
+    confidence: str
+    reason_code: str
+    required_sources: tuple[str, ...] = ()
+    available_sources: tuple[str, ...] = ()
+    coverage_notes: tuple[str, ...] = ()
+    finding_count: int = 0
 
 
 @dataclass
@@ -196,6 +222,7 @@ class ReportModel:
     manifest: ManifestModel = field(default_factory=ManifestModel)
     network_security: NetworkSecurityModel = field(default_factory=NetworkSecurityModel)
     findings: list[Finding] = field(default_factory=list)
+    check_results: list[CheckResult] = field(default_factory=list)
 
 
 @dataclass

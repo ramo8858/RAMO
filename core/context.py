@@ -29,7 +29,7 @@ except ImportError:  # Backward compatibility with pre-phase-1 constants.py.
 
     def standards_for_rule(rule_id: str, fallback_category: str = "") -> dict[str, object]:
         return {"standard_category": fallback_category, "standards": {}}
-from ramo.models import DecompiledLayout, Evidence, Finding, ReportModel
+from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel
 from ramo.output import Output
 from ramo.search.filters import (
     dedupe_evidences,
@@ -38,6 +38,7 @@ from ramo.search.filters import (
     is_probably_test_or_sample_path,
 )
 from ramo.core.decision import RULE_DECISION_PROFILES, evaluate_rule_decision
+from ramo.core.check_results import ordered_check_results, validate_check_result
 
 
 def _normalise_standards(value: object) -> dict[str, list[str]]:
@@ -141,6 +142,44 @@ class AnalysisContext:
         self.out.c(COLOR_CYAN)
         self.out.line(f"[*] {message}")
         self.out.c(COLOR_RESET)
+
+    def record_check_result(self, result: CheckResult) -> CheckResult:
+        """Validate and record exactly one decision per registered rule."""
+        validated = validate_check_result(result)
+        if any(existing.rule_id == validated.rule_id for existing in self.report.check_results):
+            raise ValueError(f"duplicate CheckResult for rule {validated.rule_id}")
+        actual_finding_count = sum(
+            1
+            for finding in self.report.findings
+            if finding.rule_id == validated.rule_id
+        )
+        if validated.finding_count != actual_finding_count:
+            raise ValueError(
+                f"CheckResult finding_count mismatch for rule {validated.rule_id}: "
+                f"declared={validated.finding_count}, actual={actual_finding_count}"
+            )
+        self.report.check_results.append(validated)
+        self.report.check_results[:] = ordered_check_results(self.report.check_results)
+        return validated
+
+    def emit_check_results(self) -> None:
+        """Emit the additive console/TXT section only when decisions exist."""
+        results = ordered_check_results(self.report.check_results)
+        if not results:
+            return
+        self.out.line("")
+        self.out.line("==>> Check / Coverage Results")
+        self.out.hr()
+        for result in results:
+            required = ",".join(result.required_sources) or "-"
+            available = ",".join(result.available_sources) or "-"
+            self.out.line(
+                f"    {result.rule_id}: {result.outcome.value} | Confidence: {result.confidence} | "
+                f"Reason: {result.reason_code} | Required: {required} | Available: {available} | "
+                f"Findings: {result.finding_count}"
+            )
+            for note in result.coverage_notes:
+                self.out.line(f"      Coverage: {note}")
 
     def _clamp_value(self, current: str, maximum: str, order: dict[str, int]) -> str:
         if current not in order or maximum not in order:

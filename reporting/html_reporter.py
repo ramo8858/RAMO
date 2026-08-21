@@ -14,6 +14,7 @@ from ramo.core.path_privacy import PathPrivacy, public_report_copy
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.models import Evidence, Finding, ReportModel
 from ramo.core.context import score_finding
+from ramo.rules.registry import get_rule_identity
 from ramo.reporting.html_helpers import (
     html_escape,
     html_attr,
@@ -70,10 +71,12 @@ def build_html_report(
     package_text = report.manifest.package or "<unknown>"
 
     # ----- Hero / case-card -----
-    nav_html = """
+    checks_nav_html = '<a href="#checks">Checks</a>' if report.check_results else ""
+    nav_html = f"""
       <nav class="navlinks">
         <a href="#case">Case</a>
         <a href="#timeline">Timeline</a>
+        {checks_nav_html}
         <a href="#tools">Tools</a>
         <a href="#methodology">Methodology</a>
         <a href="#files">Files</a>
@@ -102,6 +105,10 @@ def build_html_report(
     ])
 
     # ----- Sidebar -----
+    checks_sidebar_html = (
+        f"<a href='#checks'>Check / Coverage Results <span class='count'>{len(report.check_results)}</span></a>"
+        if report.check_results else ""
+    )
     sidebar_html = (
         "<aside class='sidebar'>"
         "<input id='search' class='search' placeholder='Search narrative, rule, file...'>"
@@ -109,6 +116,7 @@ def build_html_report(
         "<nav class='side-nav'>"
         f"<a href='#case'>Case summary <span class='count'>{total_findings}</span></a>"
         f"<a href='#timeline'>Finding timeline <span class='count'>chapters</span></a>"
+        f"{checks_sidebar_html}"
         f"<a href='#metadata'>APK metadata <span class='count'>hash</span></a>"
         f"<a href='#tools'>Tool health <span class='count'>{len(report.tool_runs)}</span></a>"
         f"<a href='#methodology'>MASVS 2.1 map <span class='count'>controls</span></a>"
@@ -139,6 +147,16 @@ def build_html_report(
             f"<div class='track'>{chapter_markers}</div>"
             f"<div>{chapter_cards}</div>"
             "</div>"
+        )
+    elif any(result.outcome.value in {"UNKNOWN", "ERROR"} for result in report.check_results):
+        timeline_body = (
+            "<div class='desc'>No positive findings are recorded; one or more checks remain unresolved. "
+            "Review Check / Coverage Results.</div>"
+        )
+    elif report.check_results:
+        timeline_body = (
+            "<div class='desc'>No positive findings are recorded. "
+            "Review Check / Coverage Results for the outcomes that were evaluated.</div>"
         )
     else:
         timeline_body = "<div class='desc'>No findings recorded for this APK.</div>"
@@ -202,6 +220,40 @@ def build_html_report(
         f"{render_tool_health(report)}"
         "</section>"
     )
+
+    # ----- Additive per-rule check outcomes -----
+    check_results_html = ""
+    if report.check_results:
+        check_rows: list[str] = []
+        for result in report.check_results:
+            identity = get_rule_identity(result.rule_id)
+            title = identity.title if identity is not None else result.rule_id
+            required = ", ".join(result.required_sources) or "-"
+            available = ", ".join(result.available_sources) or "-"
+            coverage = "<br>".join(html_escape(note) for note in result.coverage_notes) or "-"
+            check_rows.append(
+                "<tr class='search-target' "
+                f"data-sev='' data-tags='{html_attr(result.outcome.value.lower())}'>"
+                f"<td><code>{html_escape(result.rule_id)}</code><div class='desc'>{html_escape(title)}</div></td>"
+                f"<td><span class='badge info'>{html_escape(result.outcome.value)}</span></td>"
+                f"<td>{html_escape(result.confidence)}</td>"
+                f"<td><code>{html_escape(result.reason_code)}</code></td>"
+                f"<td>{html_escape(required)}</td>"
+                f"<td>{html_escape(available)}</td>"
+                f"<td>{result.finding_count}</td>"
+                f"<td>{coverage}</td>"
+                "</tr>"
+            )
+        check_results_html = (
+            "<section class='section' id='checks'>"
+            "<div class='section-head'><div><h2>Check / Coverage Results</h2>"
+            "<div class='desc'>Explicit per-rule outcomes and declared source coverage. "
+            "UNKNOWN and ERROR are unresolved decisions, not successful checks.</div></div></div>"
+            "<div class='table-wrap'><table class='table'>"
+            "<thead><tr><th>Rule</th><th>Outcome</th><th>Confidence</th><th>Reason</th>"
+            "<th>Required</th><th>Available</th><th>Findings</th><th>Coverage notes</th></tr></thead>"
+            f"<tbody>{''.join(check_rows)}</tbody></table></div></section>"
+        )
 
     # ----- MASVS methodology map -----
     methodology_html = (
@@ -930,6 +982,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
         f"{timeline_html}"
         f"{metadata_html}"
         f"{tools_html}"
+        f"{check_results_html}"
         f"{methodology_html}"
         f"{files_html}"
         f"{warnings_html}"
