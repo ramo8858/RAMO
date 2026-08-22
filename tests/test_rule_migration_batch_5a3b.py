@@ -90,11 +90,23 @@ class FinalizerFoundationTests(unittest.TestCase):
         run_migrated_rule_groups(ctx)
         return ctx
 
-    def test_only_four_migrated_contracts_exist_in_registry_order(self) -> None:
+    def test_exact_sixteen_migrated_contracts_exist_in_registry_order(self) -> None:
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(MIGRATED_RULE_IDS))
         self.assertEqual(
             MIGRATED_RULE_IDS,
             (
+                "V2-WORLD-READABLE-WRITABLE",
+                "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE",
+                "V2-EXTERNAL-STORAGE-SENSITIVE",
+                "V2-SENSITIVE-LOGGING",
+                "V2-CLIPBOARD-SENSITIVE",
+                "V2-HARDCODED-SECRETS",
+                "V3-WEAK-HASH",
+                "V3-WEAK-CIPHER",
+                "V3-STATIC-IV-NONCE",
+                "V3-HARDCODED-CRYPTO-KEY",
+                "V3-WEAK-PRNG",
+                "V3-NONCRYPTO-RANDOM-SENSITIVE",
                 "V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
                 "V6-DEPRECATED-PERMISSIONS",
                 "V7-DEBUGGABLE",
@@ -102,11 +114,11 @@ class FinalizerFoundationTests(unittest.TestCase):
             ),
         )
 
-    def test_finalization_creates_exactly_four_registry_ordered_results(self) -> None:
+    def test_finalization_creates_exactly_sixteen_registry_ordered_results(self) -> None:
         ctx = self._complete_no_reference_context()
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 4)
+        self.assertEqual(len(results), 16)
         self.assertEqual(set(result.rule_id for result in results), set(MIGRATED_RULE_IDS))
         other_rule_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(MIGRATED_RULE_IDS)
         self.assertFalse(set(result.rule_id for result in results) & other_rule_ids)

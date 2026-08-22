@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B migration batch."""
+"""Central, terminal CheckResult finalization for the 5A.3B/5A.3C batches."""
 
 from __future__ import annotations
 
@@ -24,6 +24,90 @@ class RuleResultContract:
 
 
 _CONTRACTS = (
+    RuleResultContract(
+        rule_id="V2-WORLD-READABLE-WRITABLE",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-PLAINTEXT-SHARED-PREFS-SENSITIVE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-EXTERNAL-STORAGE-SENSITIVE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-SENSITIVE-LOGGING",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-CLIPBOARD-SENSITIVE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-HARDCODED-SECRETS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree", "resource_text", "native_strings"),
+        applicability="developer-owned-text-or-native-string-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-WEAK-HASH",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-WEAK-CIPHER",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-STATIC-IV-NONCE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-HARDCODED-CRYPTO-KEY",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-WEAK-PRNG",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V3-NONCRYPTO-RANDOM-SENSITIVE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
     RuleResultContract(
         rule_id="V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
         positive_outcome=CheckOutcome.REVIEW,
@@ -154,11 +238,17 @@ def _with_rule_id(result: CheckResult, rule_id: str, finding_count: int = 0) -> 
     )
 
 
-def _positive_result(ctx: AnalysisContext, contract: RuleResultContract, findings: list[Finding]) -> CheckResult:
+def _positive_result(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+    findings: list[Finding],
+    *,
+    outcome: CheckOutcome | None = None,
+) -> CheckResult:
     required_sources = contract.required_sources
     return CheckResult(
         rule_id=contract.rule_id,
-        outcome=contract.positive_outcome,
+        outcome=outcome or contract.positive_outcome,
         confidence=_strongest_confidence(findings),
         reason_code="finding-present",
         required_sources=required_sources,
@@ -178,6 +268,28 @@ def _finalize_deprecated_permissions(ctx: AnalysisContext, contract: RuleResultC
         complete_outcome=CheckOutcome.PASS,
         complete_reason="complete-source-safe-condition",
         complete_confidence="High",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
+def _finalize_heuristic_rule(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
+    """Finalize a V2/V3 heuristic rule without treating a zero-hit as safe."""
+    findings = _findings_for(ctx, contract.rule_id)
+    if findings:
+        if contract.rule_id == "V2-HARDCODED-SECRETS":
+            outcome = (
+                CheckOutcome.FAIL
+                if any(finding.status == "Confirmed" for finding in findings)
+                else CheckOutcome.REVIEW
+            )
+            return _positive_result(ctx, contract, findings, outcome=outcome)
+        return _positive_result(ctx, contract, findings)
+    result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
     )
     return _with_rule_id(result, contract.rule_id)
 
@@ -248,6 +360,18 @@ def _finalize_scoped_cleartext(ctx: AnalysisContext, contract: RuleResultContrac
 
 
 _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResult]] = {
+    "V2-WORLD-READABLE-WRITABLE": _finalize_heuristic_rule,
+    "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE": _finalize_heuristic_rule,
+    "V2-EXTERNAL-STORAGE-SENSITIVE": _finalize_heuristic_rule,
+    "V2-SENSITIVE-LOGGING": _finalize_heuristic_rule,
+    "V2-CLIPBOARD-SENSITIVE": _finalize_heuristic_rule,
+    "V2-HARDCODED-SECRETS": _finalize_heuristic_rule,
+    "V3-WEAK-HASH": _finalize_heuristic_rule,
+    "V3-WEAK-CIPHER": _finalize_heuristic_rule,
+    "V3-STATIC-IV-NONCE": _finalize_heuristic_rule,
+    "V3-HARDCODED-CRYPTO-KEY": _finalize_heuristic_rule,
+    "V3-WEAK-PRNG": _finalize_heuristic_rule,
+    "V3-NONCRYPTO-RANDOM-SENSITIVE": _finalize_heuristic_rule,
     "V5-CLEARTEXT-DOMAIN-EXCEPTIONS": _finalize_scoped_cleartext,
     "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
     "V7-DEBUGGABLE": lambda ctx, contract: _finalize_manifest_boolean(
@@ -260,11 +384,11 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B result population against final Findings."""
+    """Validate the terminal 5A.3B/5A.3C result population against Findings."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3C contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")
@@ -279,10 +403,10 @@ def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
 
 
 def finalize_migrated_rule_results(ctx: AnalysisContext) -> tuple[CheckResult, ...]:
-    """Record the four 5A.3B decisions after all legacy rules are stable."""
+    """Record migrated decisions after all legacy rule groups are stable."""
     ctx.ensure_rule_result_finalization_open()
     if ctx.report.check_results:
-        raise ValueError("5A.3B finalization requires an empty CheckResult collection")
+        raise ValueError("migrated finalization requires an empty CheckResult collection")
 
     planned = [
         _FINALIZERS[rule_id](ctx, CONTRACTS_BY_RULE_ID[rule_id])

@@ -2,23 +2,23 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A.3B - Representative Rule Migration Batch
+## Active plan: Milestone 5A.3C - V2/V3 Storage & Crypto Rule Migration
 
 ### Goal
 
-Migrate exactly four representative rules to post-rule-group CheckResults: V5-CLEARTEXT-DOMAIN-EXCEPTIONS, V6-DEPRECATED-PERMISSIONS, V7-DEBUGGABLE, and V7-TEST-ONLY. Finalize their decisions centrally after all legacy rule groups complete, while preserving existing Findings and correcting the selected-evidence storage path.
+Extend the accepted central finalizer to exactly twelve V2/V3 storage and crypto rules. Preserve the four 5A.3B contracts and all legacy Finding detector behavior, yielding exactly sixteen registry-ordered migrated results.
 
 ### In scope
 
 - **5A.1 completed at `74fc47a`:** CheckResult, decision validation, 43 stable identities, report-aware Finding linkage, and additive check reporting.
 - **5A.2 completed at `d691a41`:** source-health state aggregation and propagation.
 - **5A.3A completed:** accepted read-only 43-rule decision-contract audit.
-- **5A.3B active:** central finalization and exactly four migrated contracts, using existing Findings as positive evidence.
-- Correct the existing `DecisionResult.selected_evidences` to `Finding.evidences` integration without changing schemas or rule triggers.
+- **5A.3B completed at `35474b4`:** central finalization for four representative rules and the selected-evidence storage correction.
+- **5A.3C implemented / pending acceptance:** migrate exactly six V2 and six V3 rules, using existing Findings as positive evidence and UNKNOWN-only heuristic negatives.
 
 ### Out of scope
 
-- The other 39 registered rules; no automatic CheckResults for them.
+- The other 27 registered rules; no automatic CheckResults for them.
 - SQL, WebView, allowBackup, exported-component, SafetyNet, hostname-verifier, Manifest-effective, NSC-effective, Native, or Flutter semantics.
 - Manifest defaults and Network Security Config inheritance/effective policy semantics.
 - ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
@@ -26,18 +26,17 @@ Migrate exactly four representative rules to post-rule-group CheckResults: V5-CL
 
 ### Current evidence
 
-- Baseline `d691a41` is accepted with 259/259 Kali tests.
-- `AnalysisContext.record_check_result()` already validates same-rule Finding linkage and canonical registry order.
-- SourceState is available but no rule currently finalizes an outcome from it.
-- Profile decisions select filtered evidence, but `add_finding()` currently stores the original bounded evidence list.
+- Baseline `35474b4` is accepted with 285/285 Kali tests.
+- The 5A.3B finalizer is terminal, validates final same-rule Finding counts, and covers exactly four migrated rules.
+- Existing V2/V3 detectors already produce stable same-rule Findings from bounded source scans; no detector semantics change is needed.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `core/rule_finalization.py`, `core/context.py`, `orchestration.py` | Add four deterministic contracts, terminal central finalization, final consistency validation, and selected-evidence storage correction. |
-| Rules | Existing V5/V6/V7 modules | Leave positive detector triggers and Finding content unchanged. |
-| Tests/docs | Focused 5A.3B tests, `PLANS.md` | Prove all six outcomes, terminality, source mapping, evidence selection, privacy, and compatibility. |
+| Code | `core/rule_finalization.py` | Add twelve deterministic V2/V3 contracts and finalizers to the accepted central finalization path. |
+| Rules | Existing V2/V3 modules | Leave positive detector triggers and Finding content unchanged. |
+| Tests/docs | Focused 5A.3C tests, 5A.3B regression tests, `PLANS.md` | Prove exact migration set, source mapping, UNKNOWN-only negatives, secret precedence, selected evidence, terminality, and compatibility. |
 
 ### Security and privacy assumptions
 
@@ -49,30 +48,29 @@ Migrate exactly four representative rules to post-rule-group CheckResults: V5-CL
 ### Design decisions
 
 - Finalize only after V2-V8 legacy rule groups have finished appending Findings and notes.
-- Contracts reference the existing registry but cover only four rule IDs in this batch.
-- Required sources are branch-specific; available sources include only required sources with exact COMPLETE state.
-- Positive Findings take precedence over degraded coverage, except an applicability-false/Finding contradiction fails finalization.
-- The finalizer is terminal, validates exact migrated IDs and final Finding counts, and preserves registry order.
-- Profiled Findings store only selected bounded candidate evidence, in original candidate order; unprofiled Findings remain unchanged.
+- Contracts reference the existing registry but cover only the sixteen completed 5A.3B/5A.3C IDs.
+- All new V2/V3 negatives are UNKNOWN-only: complete source coverage yields UNKNOWN/Medium with `semantic-negative-not-provable`, never PASS.
+- Positive Findings take precedence over degraded coverage; V2-HARDCODED-SECRETS is FAIL only when a final same-rule Finding is Confirmed, otherwise REVIEW.
+- Required sources are exact symbolic contracts; available sources include only required sources with exact COMPLETE state.
+- The finalizer remains terminal, atomic, validates exact migrated IDs and final Finding counts, and preserves registry order.
 
 ### Verification
 
-- Focused tests cover the four contracts, all six outcomes, source-state precedence, terminal finalization, exact migrated IDs, selected-evidence storage, privacy, and unchanged unprofiled behavior.
+- Focused tests cover all twelve V2/V3 contracts, source-state precedence, UNKNOWN-only negatives, secret precedence, selected-evidence linkage, terminal finalization, and the existing 5A.3B contracts.
 - Required Windows checks use Python 3.14 with isolated bytecode output, focused tests, named regression modules, full discovery, `git diff --check`, and complete diff/status inspection.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- Only four rules receive results; reports must not imply full-rule coverage.
-- Complete source coverage is not a security verdict; V5 scoped-cleartext remains UNKNOWN on complete no-hit.
-- Selected-evidence correction can change stored evidence for existing profiled rules, but not their triggers or decision outcomes.
-- 5A.3C-F remain future work for the other 39 rules and deferred semantic corrections.
+- Only sixteen rules receive results; reports must not imply full-rule coverage.
+- Complete V2/V3 source coverage is not a security verdict; all twelve new no-hit results remain UNKNOWN.
+- 5A.3D, 5A.3E, and 5A.3F remain future work for the other 27 rules and deferred semantic corrections.
 
 ### Done criteria
 
-- Exactly one registry-ordered CheckResult exists for each of the four migrated rules and none is auto-generated for the other 39.
+- Exactly one registry-ordered CheckResult exists for each of the sixteen migrated rules and none is auto-generated for the other 27.
 - Finalization is terminal and validates final same-rule Finding counts before reporting.
-- V6 permission, V7 Boolean Manifest, and V5 NSC-reference branches implement their audited outcome contracts.
+- V2/V3 positive Findings use their specified FAIL/REVIEW outcomes, while all V2/V3 no-hit branches remain UNKNOWN or ERROR based on required source health.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal
