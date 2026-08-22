@@ -21,6 +21,7 @@ from ramo.output import Output
 from ramo.parsers.manifest import parse_manifest
 from ramo.parsers.network_security import parse_network_security
 from ramo.core.context import AnalysisContext
+from ramo.core.rule_finalization import finalize_migrated_rule_results
 from ramo.search.binary import inspect_binary_sources
 from ramo.search.text import inspect_text_sources
 from ramo.rules.v2_storage import run_v2_storage_rules
@@ -268,6 +269,7 @@ def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *
     run_v6_platform_rules(ctx)
     run_v7_code_quality_rules(ctx)
     run_v8_resilience_rules(ctx)
+    finalize_migrated_rule_results(ctx)
     ctx.emit_source_results()
     ctx.emit_check_results()
 

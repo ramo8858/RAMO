@@ -36,6 +36,8 @@ from ramo.search.filters import (
     filter_developer_owned_paths,
     is_probably_documentation_path,
     is_probably_test_or_sample_path,
+    normalize_evidence_snippet,
+    normalize_scan_path,
 )
 from ramo.core.decision import RULE_DECISION_PROFILES, evaluate_rule_decision
 from ramo.core.check_results import ordered_check_results, validate_check_result
@@ -95,6 +97,40 @@ def score_finding(finding: Finding) -> int:
     return sev * 100 + conf * 20 + status * 10 + evidence_bonus
 
 
+def _evidence_candidate_key(evidence: Evidence) -> tuple[str, int, str, str]:
+    """Match evidence identity used by dedupe_evidences without changing it."""
+    path = normalize_scan_path(evidence.path)
+    line_no = evidence.line_no if evidence.line_no is not None else -1
+    snippet = "" if evidence.line_no is not None else normalize_evidence_snippet(evidence.snippet)
+    return path, line_no, evidence.source_type, snippet
+
+
+def _bounded_profile_groups(
+    candidate_evidences: Sequence[Evidence],
+    evidences_by_group: Optional[dict[str, Sequence[Evidence]]],
+) -> Optional[dict[str, list[Evidence]]]:
+    """Keep profile groups within the already deduped/bounded candidate set."""
+    if evidences_by_group is None:
+        return None
+    candidates = {
+        _evidence_candidate_key(evidence): evidence
+        for evidence in candidate_evidences
+    }
+    groups: dict[str, list[Evidence]] = {}
+    for group, evidences in evidences_by_group.items():
+        selected: list[Evidence] = []
+        seen: set[tuple[str, int, str, str]] = set()
+        for evidence in evidences:
+            key = _evidence_candidate_key(evidence)
+            candidate = candidates.get(key)
+            if candidate is None or key in seen:
+                continue
+            seen.add(key)
+            selected.append(candidate)
+        groups[group] = selected
+    return groups
+
+
 class AnalysisContext:
     def __init__(self, report: ReportModel, layout: DecompiledLayout, out: Output, *, max_evidence: int = 200):
         self.report = report
@@ -125,6 +161,7 @@ class AnalysisContext:
             keep_native=True,
         )
         self.source_health = SourceHealthTracker(report)
+        self._rule_result_finalization_complete = False
         excluded_count = max(0, len(self.code_files) - len(self.code_app_files))
         if excluded_count:
             note = f"Excluded {excluded_count} third-party/generated code files from rule scanning."
@@ -163,6 +200,18 @@ class AnalysisContext:
         self.report.check_results.append(validated)
         self.report.check_results[:] = ordered_check_results(self.report.check_results)
         return validated
+
+    def ensure_rule_result_finalization_open(self) -> None:
+        if self._rule_result_finalization_complete:
+            raise RuntimeError("migrated rule-result finalization is already complete")
+
+    def mark_rule_result_finalization_complete(self) -> None:
+        self.ensure_rule_result_finalization_open()
+        self._rule_result_finalization_complete = True
+
+    @property
+    def rule_result_finalization_complete(self) -> bool:
+        return self._rule_result_finalization_complete
 
     def emit_check_results(self) -> None:
         """Emit the additive console/TXT section only when decisions exist."""
@@ -238,12 +287,12 @@ class AnalysisContext:
         status: str,
         evidences: Sequence[Evidence],
         evidences_by_group: Optional[dict[str, Sequence[Evidence]]] = None,
-    ) -> tuple[str, str, str, str, dict[str, int], list[str]]:
+    ) -> tuple[str, str, str, str, dict[str, int], list[str], Optional[list[Evidence]]]:
         """Apply the rule-decision profile.
 
-        Returns a 6-tuple: (severity, confidence, status, decision_reason,
-        evidence_groups, extra_tags). decision_reason / evidence_groups /
-        extra_tags are empty when the legacy fallback is used.
+        Returns a 7-tuple: (severity, confidence, status, decision_reason,
+        evidence_groups, extra_tags, selected_evidences). selected_evidences is
+        None when the legacy fallback is used.
         """
         profile = RULE_DECISION_PROFILES.get(rule_id)
         if profile is not None:
@@ -273,6 +322,7 @@ class AnalysisContext:
                     f"SUPPRESSED: {result.reason}",
                     result.evidence_groups,
                     extra_tags,
+                    result.selected_evidences,
                 )
             return (
                 result.severity,
@@ -281,6 +331,7 @@ class AnalysisContext:
                 result.reason,
                 result.evidence_groups,
                 extra_tags,
+                result.selected_evidences,
             )
 
         # Legacy fallback path for rules without a registered profile.
@@ -303,7 +354,7 @@ class AnalysisContext:
             confidence = self._clamp_value(confidence, "Medium", CONFIDENCE_ORDER)
             status = "Observed"
 
-        return severity, confidence, status, "", {}, []
+        return severity, confidence, status, "", {}, [], None
 
     def add_finding(
         self,
@@ -325,15 +376,15 @@ class AnalysisContext:
     ) -> Optional[Finding]:
         #ازاله التكرار من الادله 
         deduped = dedupe_evidences(evidences)
-        total = len(deduped)
         limited = deduped[: self.max_evidence] if self.max_evidence > 0 else deduped
-        severity, confidence, status, decision_reason, evidence_groups, extra_tags = self._apply_finding_profile(
+        bounded_groups = _bounded_profile_groups(limited, evidences_by_group)
+        severity, confidence, status, decision_reason, evidence_groups, extra_tags, selected_evidences = self._apply_finding_profile(
             rule_id=rule_id,
             severity=severity,
             confidence=confidence,
             status=status,
             evidences=limited,
-            evidences_by_group=evidences_by_group,
+            evidences_by_group=bounded_groups,
         )
         # Suppressed by profile? Emit a note instead and return None so the
         # caller can detect that the finding was filtered out.
@@ -343,6 +394,16 @@ class AnalysisContext:
         if decision_reason.startswith("SUPPRESSED"):
             self.add_note(f"[{rule_id}] {decision_reason}")
             return None
+        if selected_evidences is not None:
+            selected_keys = {_evidence_candidate_key(evidence) for evidence in selected_evidences}
+            limited = [
+                evidence
+                for evidence in limited
+                if _evidence_candidate_key(evidence) in selected_keys
+            ]
+            total = len(limited)
+        else:
+            total = len(deduped)
         source_types = sorted({ev.source_type for ev in limited})
         source_type = source_types[0] if len(source_types) == 1 else ("mixed" if source_types else "unknown")
         merged_tags = list(dict.fromkeys(list(tags or []) + list(extra_tags)))

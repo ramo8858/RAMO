@@ -2,83 +2,78 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A.2 - Source Completeness & Error Propagation
+## Active plan: Milestone 5A.3B - Representative Rule Migration Batch
 
 ### Goal
 
-Add scan-local, machine-readable source-health tracking so later rule migration can distinguish a successful zero-hit inspection from missing, failed, partial, or unsupported source coverage without changing current rule findings.
+Migrate exactly four representative rules to post-rule-group CheckResults: V5-CLEARTEXT-DOMAIN-EXCEPTIONS, V6-DEPRECATED-PERMISSIONS, V7-DEBUGGABLE, and V7-TEST-ONLY. Finalize their decisions centrally after all legacy rule groups complete, while preserving existing Findings and correcting the selected-evidence storage path.
 
 ### In scope
 
 - **5A.1 completed at `74fc47a`:** CheckResult, decision validation, 43 stable identities, report-aware Finding linkage, and additive check reporting.
-- **5A.2 active:** add SourceState/SourceResult, deterministic scan-local aggregation, source queries, and additive source-health reporting.
-- Propagate text/binary read failures, the bounded Native string size skip, Manifest/NSC reliability, and existing JADX/Apktool ToolRun outcomes without changing detector triggers.
-- Preserve the existing seven symbolic source IDs and keep physical item keys private to the in-memory tracker.
-- Set or preserve `partial_scan` for material degraded coverage; zero-match successful reads remain COMPLETE contributions.
-- **5A.3 future:** migrate rules to CheckResults and repair deferred rule/decision correctness defects.
+- **5A.2 completed at `d691a41`:** source-health state aggregation and propagation.
+- **5A.3A completed:** accepted read-only 43-rule decision-contract audit.
+- **5A.3B active:** central finalization and exactly four migrated contracts, using existing Findings as positive evidence.
+- Correct the existing `DecisionResult.selected_evidences` to `Finding.evidences` integration without changing schemas or rule triggers.
 
 ### Out of scope
 
-- Rule migration, automatic CheckResult creation, or changing CheckResult available sources (5A.3).
-- SQL, WebView, allowBackup, exported-component, SafetyNet, or `selected_evidences` fixes.
+- The other 39 registered rules; no automatic CheckResults for them.
+- SQL, WebView, allowBackup, exported-component, SafetyNet, hostname-verifier, Manifest-effective, NSC-effective, Native, or Flutter semantics.
 - Manifest defaults and Network Security Config inheritance/effective policy semantics.
 - ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
 - Schema-version or exit-code changes, dependencies, real/private APKs, external tool execution, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Baseline `74fc47a` has 216 accepted tests and the completed 5A.1 decision foundation.
-- Text and binary helpers currently collapse successful empty input, read failure, and bounded size omission to empty evidence collections.
-- Manifest/NSC models retain parse state and ToolRun retains execution state, but neither is normalized into rule-consumable source health.
-- Native processing remains printable-string-only with a 20 MiB item limit and current ownership exclusions.
-- PathPrivacy and SensitiveRedactor already define the public presentation boundary.
+- Baseline `d691a41` is accepted with 259/259 Kali tests.
+- `AnalysisContext.record_check_result()` already validates same-rule Finding linkage and canonical registry order.
+- SourceState is available but no rule currently finalizes an outcome from it.
+- Profile decisions select filtered evidence, but `add_finding()` currently stores the original bounded evidence list.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `models.py`, `core/source_health.py`, `core/context.py`, `search/text.py`, `search/binary.py`, `orchestration.py` | Add immutable source results, scan-local aggregation and queries, and explicit error/skip/tool/structured-source propagation. |
-| Reports | `core/path_privacy.py`, `reporting/` | Add sanitized deterministic source-health output only when results exist. |
-| Tests/docs | `tests/test_source_*.py`, `PLANS.md` | Prove source-state, propagation, privacy, compatibility, and deterministic-reporting invariants. |
+| Code | `core/rule_finalization.py`, `core/context.py`, `orchestration.py` | Add four deterministic contracts, terminal central finalization, final consistency validation, and selected-evidence storage correction. |
+| Rules | Existing V5/V6/V7 modules | Leave positive detector triggers and Finding content unchanged. |
+| Tests/docs | Focused 5A.3B tests, `PLANS.md` | Prove all six outcomes, terminality, source mapping, evidence selection, privacy, and compatibility. |
 
 ### Security and privacy assumptions
 
-- APK-derived content remains untrusted and is never executed; 5A.2 uses synthetic models and temporary files only.
+- APK-derived content remains untrusted and is never executed; this batch uses synthetic models and temporary files only.
 - Windows remains the authoring/test host, while Kali remains the sole scanner execution and acceptance environment.
 - Symbolic sources never contain physical paths. Free-form coverage notes are bounded and public copies are path/secret sanitized defensively.
 - No third-party dependency, network access, private data, real APK, external Android tool, or commit is needed.
 
 ### Design decisions
 
-- Define `SourceState` independently from `CheckOutcome` and keep frozen `SourceResult` records tuple-backed and bounded.
-- Aggregate per-item events inside `AnalysisContext`; item keys may support in-memory deduplication but never enter public results.
-- Resolve mixed success and degradation to PARTIAL; preserve prior PARTIAL/ERROR evidence when later successful items arrive.
-- Treat successful readable zero-hit text or zero-string Native input as COMPLETE processing, not a finding or security verdict.
-- Translate existing ToolRun, Manifest, referenced NSC, text-read, Native-read, size-skip, and Native-exclusion facts into the existing seven symbolic source IDs.
-- Keep Native structured analysis explicitly UNSUPPORTED and retain the current 20 MiB string limit and ownership exclusions.
-- Serialize and render source results additively after PathPrivacy and SensitiveRedactor processing, without changing CheckResults or findings.
+- Finalize only after V2-V8 legacy rule groups have finished appending Findings and notes.
+- Contracts reference the existing registry but cover only four rule IDs in this batch.
+- Required sources are branch-specific; available sources include only required sources with exact COMPLETE state.
+- Positive Findings take precedence over degraded coverage, except an applicability-false/Finding contradiction fails finalization.
+- The finalizer is terminal, validates exact migrated IDs and final Finding counts, and preserves registry order.
+- Profiled Findings store only selected bounded candidate evidence, in original candidate order; unprofiled Findings remain unchanged.
 
 ### Verification
 
-- Focused tests cover all five states, mixed aggregation, validation, queries, text/binary/Manifest/NSC/tool propagation, Native limitations, compatibility, rendering, privacy/redaction, immutability, and cross-format ordering.
-- Required Windows checks use Python 3.14 with isolated bytecode output, three focused unittest modules, full discovery, `git diff --check`, and complete diff/status inspection.
+- Focused tests cover the four contracts, all six outcomes, source-state precedence, terminal finalization, exact migrated IDs, selected-evidence storage, privacy, and unchanged unprofiled behavior.
+- Required Windows checks use Python 3.14 with isolated bytecode output, focused tests, named regression modules, full discovery, `git diff --check`, and complete diff/status inspection.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- Until 5A.3, rules do not consume source health to populate CheckResults, so current finding behavior remains unchanged.
-- Text and Native states cover only the current developer-owned/filter-selected inputs; exclusions are represented as degraded coverage rather than silently claimed complete.
-- `native_binary` remains UNSUPPORTED because printable strings are not structured ELF analysis, and no Dart source-recovery claim is made.
-- Rollback removes the additive source model/tracker/report paths, focused tests, and this active-plan update; no persisted schema migration is involved.
+- Only four rules receive results; reports must not imply full-rule coverage.
+- Complete source coverage is not a security verdict; V5 scoped-cleartext remains UNKNOWN on complete no-hit.
+- Selected-evidence correction can change stored evidence for existing profiled rules, but not their triggers or decision outcomes.
+- 5A.3C-F remain future work for the other 39 rules and deferred semantic corrections.
 
 ### Done criteria
 
-- All five states and mixed aggregation are validated centrally with stable source IDs, bounded symbolic reasons/notes, deterministic order, and private item keys.
-- Text/binary successful empty input differs from read/decode failure, and the existing Native size bound produces an explicit skipped contribution.
-- Manifest, referenced NSC, JADX, Apktool, resource text, Native strings, and unsupported structured Native coverage propagate honestly without weakening existing scan blocking.
-- Legacy ReportModel construction and Finding/CheckResult behavior remain compatible; `source_results` is additive and empty by default.
-- JSON, HTML, and console/TXT expose the same source order and sanitize source public content without mutating the internal model.
-- Focused and full Windows tests pass; 5A.3 rule migration and deferred Manifest/NSC/Native/Flutter semantics remain untouched and are reported explicitly.
+- Exactly one registry-ordered CheckResult exists for each of the four migrated rules and none is auto-generated for the other 39.
+- Finalization is terminal and validates final same-rule Finding counts before reporting.
+- V6 permission, V7 Boolean Manifest, and V5 NSC-reference branches implement their audited outcome contracts.
+- Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal
 

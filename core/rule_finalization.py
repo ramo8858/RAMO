@@ -1,0 +1,310 @@
+"""Central, terminal CheckResult finalization for the 5A.3B migration batch."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from ramo.constants import CONFIDENCE_ORDER
+from ramo.core.check_results import ordered_check_results, validate_check_result
+from ramo.core.context import AnalysisContext
+from ramo.models import CheckOutcome, CheckResult, Finding, SourceState
+from ramo.rules.registry import RULE_ORDER
+
+
+@dataclass(frozen=True)
+class RuleResultContract:
+    """The intentionally small decision contract for one migrated rule."""
+
+    rule_id: str
+    positive_outcome: CheckOutcome
+    required_sources: tuple[str, ...]
+    applicability: str
+    no_finding_policy: str
+
+
+_CONTRACTS = (
+    RuleResultContract(
+        rule_id="V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest", "network_security_config"),
+        applicability="network-security-config-reference",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-DEPRECATED-PERMISSIONS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest",),
+        applicability="always-after-manifest-parse",
+        no_finding_policy="complete-source-safe-condition",
+    ),
+    RuleResultContract(
+        rule_id="V7-DEBUGGABLE",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("manifest",),
+        applicability="manifest-config",
+        no_finding_policy="explicit-false-only",
+    ),
+    RuleResultContract(
+        rule_id="V7-TEST-ONLY",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("manifest",),
+        applicability="manifest-config",
+        no_finding_policy="explicit-false-only",
+    ),
+)
+
+CONTRACTS_BY_RULE_ID = {contract.rule_id: contract for contract in _CONTRACTS}
+MIGRATED_RULE_IDS = tuple(sorted(CONTRACTS_BY_RULE_ID, key=RULE_ORDER.__getitem__))
+
+
+def _findings_for(ctx: AnalysisContext, rule_id: str) -> list[Finding]:
+    return [finding for finding in ctx.report.findings if finding.rule_id == rule_id]
+
+
+def _strongest_confidence(findings: list[Finding]) -> str:
+    return max(findings, key=lambda finding: CONFIDENCE_ORDER[finding.confidence]).confidence
+
+
+def _source_state(ctx: AnalysisContext, source_id: str) -> SourceState | None:
+    return ctx.source_state(source_id)
+
+
+def _available_sources(ctx: AnalysisContext, required_sources: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(
+        source_id
+        for source_id in required_sources
+        if _source_state(ctx, source_id) is SourceState.COMPLETE
+    )
+
+
+def _coverage_notes(ctx: AnalysisContext, required_sources: tuple[str, ...]) -> tuple[str, ...]:
+    notes: list[str] = []
+    for source_id in required_sources:
+        state = _source_state(ctx, source_id)
+        if state is SourceState.COMPLETE:
+            continue
+        state_label = state.value if state is not None else "UNAVAILABLE"
+        notes.append(f"Required source {source_id} is {state_label}.")
+    return tuple(notes)
+
+
+def _source_outcome(
+    ctx: AnalysisContext,
+    required_sources: tuple[str, ...],
+    *,
+    complete_outcome: CheckOutcome,
+    complete_reason: str,
+    complete_confidence: str,
+) -> CheckResult:
+    available_sources = _available_sources(ctx, required_sources)
+    states = tuple(_source_state(ctx, source_id) for source_id in required_sources)
+    notes = _coverage_notes(ctx, required_sources)
+    if SourceState.ERROR in states:
+        return CheckResult(
+            rule_id="",
+            outcome=CheckOutcome.ERROR,
+            confidence="High",
+            reason_code="required-source-error",
+            required_sources=required_sources,
+            available_sources=available_sources,
+            coverage_notes=notes,
+        )
+    if any(state is None for state in states):
+        return CheckResult(
+            rule_id="",
+            outcome=CheckOutcome.UNKNOWN,
+            confidence="High",
+            reason_code="required-source-unavailable",
+            required_sources=required_sources,
+            available_sources=available_sources,
+            coverage_notes=notes,
+        )
+    if any(state is not SourceState.COMPLETE for state in states):
+        return CheckResult(
+            rule_id="",
+            outcome=CheckOutcome.UNKNOWN,
+            confidence="High",
+            reason_code="required-source-incomplete",
+            required_sources=required_sources,
+            available_sources=available_sources,
+            coverage_notes=notes,
+        )
+    return CheckResult(
+        rule_id="",
+        outcome=complete_outcome,
+        confidence=complete_confidence,
+        reason_code=complete_reason,
+        required_sources=required_sources,
+        available_sources=available_sources,
+        coverage_notes=notes,
+    )
+
+
+def _with_rule_id(result: CheckResult, rule_id: str, finding_count: int = 0) -> CheckResult:
+    return CheckResult(
+        rule_id=rule_id,
+        outcome=result.outcome,
+        confidence=result.confidence,
+        reason_code=result.reason_code,
+        required_sources=result.required_sources,
+        available_sources=result.available_sources,
+        coverage_notes=result.coverage_notes,
+        finding_count=finding_count,
+    )
+
+
+def _positive_result(ctx: AnalysisContext, contract: RuleResultContract, findings: list[Finding]) -> CheckResult:
+    required_sources = contract.required_sources
+    return CheckResult(
+        rule_id=contract.rule_id,
+        outcome=contract.positive_outcome,
+        confidence=_strongest_confidence(findings),
+        reason_code="finding-present",
+        required_sources=required_sources,
+        available_sources=_available_sources(ctx, required_sources),
+        coverage_notes=_coverage_notes(ctx, required_sources),
+        finding_count=len(findings),
+    )
+
+
+def _finalize_deprecated_permissions(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
+    findings = _findings_for(ctx, contract.rule_id)
+    if findings:
+        return _positive_result(ctx, contract, findings)
+    result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.PASS,
+        complete_reason="complete-source-safe-condition",
+        complete_confidence="High",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
+def _finalize_manifest_boolean(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+    value: bool | None,
+) -> CheckResult:
+    findings = _findings_for(ctx, contract.rule_id)
+    if findings:
+        return _positive_result(ctx, contract, findings)
+    source_result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="manifest-value-unspecified",
+        complete_confidence="High",
+    )
+    if source_result.outcome is not CheckOutcome.UNKNOWN or source_result.reason_code != "manifest-value-unspecified":
+        return _with_rule_id(source_result, contract.rule_id)
+    if value is False:
+        return _with_rule_id(
+            CheckResult(
+                rule_id="",
+                outcome=CheckOutcome.PASS,
+                confidence="High",
+                reason_code="complete-source-safe-condition",
+                required_sources=contract.required_sources,
+                available_sources=source_result.available_sources,
+                coverage_notes=source_result.coverage_notes,
+            ),
+            contract.rule_id,
+        )
+    return _with_rule_id(source_result, contract.rule_id)
+
+
+def _finalize_scoped_cleartext(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
+    findings = _findings_for(ctx, contract.rule_id)
+    manifest_state = _source_state(ctx, "manifest")
+    has_nsc_reference = bool(ctx.report.manifest.network_security_config)
+
+    if manifest_state is SourceState.COMPLETE and not has_nsc_reference:
+        if findings:
+            raise ValueError(
+                "V5-CLEARTEXT-DOMAIN-EXCEPTIONS has a Finding while NSC applicability is false"
+            )
+        return CheckResult(
+            rule_id=contract.rule_id,
+            outcome=CheckOutcome.NOT_APPLICABLE,
+            confidence="High",
+            reason_code="network-config-not-referenced",
+            required_sources=("manifest",),
+            available_sources=("manifest",),
+            coverage_notes=(),
+        )
+
+    if findings:
+        return _positive_result(ctx, contract, findings)
+    result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
+_FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResult]] = {
+    "V5-CLEARTEXT-DOMAIN-EXCEPTIONS": _finalize_scoped_cleartext,
+    "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
+    "V7-DEBUGGABLE": lambda ctx, contract: _finalize_manifest_boolean(
+        ctx, contract, ctx.report.manifest.debuggable,
+    ),
+    "V7-TEST-ONLY": lambda ctx, contract: _finalize_manifest_boolean(
+        ctx, contract, ctx.report.manifest.test_only,
+    ),
+}
+
+
+def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
+    """Validate the terminal 5A.3B result population against final Findings."""
+    actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
+    if actual_ids != MIGRATED_RULE_IDS:
+        raise ValueError(
+            "migrated CheckResult IDs must exactly match the 5A.3B contract set"
+        )
+    if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
+        raise ValueError("migrated CheckResults must use registry order")
+    for result in ctx.report.check_results:
+        validate_check_result(result)
+        actual_count = len(_findings_for(ctx, result.rule_id))
+        if result.finding_count != actual_count:
+            raise ValueError(
+                f"final CheckResult finding_count mismatch for {result.rule_id}: "
+                f"declared={result.finding_count}, actual={actual_count}"
+            )
+
+
+def finalize_migrated_rule_results(ctx: AnalysisContext) -> tuple[CheckResult, ...]:
+    """Record the four 5A.3B decisions after all legacy rules are stable."""
+    ctx.ensure_rule_result_finalization_open()
+    if ctx.report.check_results:
+        raise ValueError("5A.3B finalization requires an empty CheckResult collection")
+
+    planned = [
+        _FINALIZERS[rule_id](ctx, CONTRACTS_BY_RULE_ID[rule_id])
+        for rule_id in MIGRATED_RULE_IDS
+    ]
+    for result in planned:
+        validate_check_result(result)
+        actual_count = len(_findings_for(ctx, result.rule_id))
+        if result.finding_count != actual_count:
+            raise ValueError(
+                f"planned CheckResult finding_count mismatch for {result.rule_id}: "
+                f"declared={result.finding_count}, actual={actual_count}"
+            )
+
+    previous_results = list(ctx.report.check_results)
+    try:
+        for result in planned:
+            ctx.record_check_result(result)
+        validate_migrated_rule_results(ctx)
+    except Exception:
+        ctx.report.check_results[:] = previous_results
+        raise
+
+    ctx.mark_rule_result_finalization_complete()
+    return tuple(ctx.report.check_results)
