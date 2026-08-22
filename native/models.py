@@ -106,6 +106,10 @@ class ElfParserPolicy:
     max_total_read_bytes: int = 64 * MIB
     max_program_headers: int = 256
     max_section_headers: int = 4096
+    max_dynamic_entries: int = 4096
+    max_dynamic_string_table_size: int = 16 * MIB
+    max_dynamic_string_length: int = 4096
+    max_needed_libraries: int = 512
 
     def __post_init__(self) -> None:
         for field_name, value in vars(self).items():
@@ -172,6 +176,25 @@ class ElfSectionHeader:
 
 
 @dataclass(frozen=True)
+class ElfDynamicEntry:
+    """One bounded non-terminator entry from PT_DYNAMIC."""
+
+    tag: int
+    value: int
+
+
+@dataclass(frozen=True)
+class ElfDynamicMetadata:
+    """Resolved dynamic-link metadata without raw bytes or physical paths."""
+
+    entries: tuple[ElfDynamicEntry, ...]
+    needed_libraries: tuple[str, ...]
+    soname: str | None
+    string_table_vaddr: int | None
+    string_table_size: int | None
+
+
+@dataclass(frozen=True)
 class ElfParseResult:
     """Path-free deterministic result for one structural ELF parse."""
 
@@ -182,3 +205,4 @@ class ElfParseResult:
     header: ElfHeader | None = None
     program_headers: tuple[ElfProgramHeader, ...] = ()
     section_headers: tuple[ElfSectionHeader, ...] = ()
+    dynamic: ElfDynamicMetadata | None = None

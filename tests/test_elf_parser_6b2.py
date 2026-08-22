@@ -504,14 +504,15 @@ class ElfProgramHeaderTests(ElfFixtureTestCase):
         result = self.parse_bytes(build_elf(64, program_headers=(entry,)))
         self.assertEqual(result.reason_code, "elf-segment-out-of-bounds")
 
-    def test_35_zero_program_headers_need_no_table(self) -> None:
+    def test_35_zero_program_headers_reject_nonzero_table_offset(self) -> None:
         data = build_elf(64, header_overrides={
             "e_phoff": 9999,
             "e_phentsize": 999,
             "e_phnum": 0,
         })
         result = self.parse_bytes(data)
-        self.assertEqual(result.status, ElfParseStatus.PARSED)
+        self.assertEqual(result.status, ElfParseStatus.MALFORMED)
+        self.assertEqual(result.reason_code, "elf-program-table-offset-invalid")
         self.assertEqual(result.program_headers, ())
 
     def test_36_multiple_program_headers_preserve_file_order(self) -> None:
@@ -633,13 +634,19 @@ class ElfExtendedNumberingTests(ElfFixtureTestCase):
 
 class ElfResourceSafetyTests(ElfFixtureTestCase):
     def test_51_huge_program_count_does_not_allocate_from_count(self) -> None:
-        data = build_elf(64, header_overrides={"e_phnum": 65_534})
+        data = build_elf(64, header_overrides={
+            "e_phoff": ELF64_HEADER_SIZE,
+            "e_phnum": 65_534,
+        })
         result = self.parse_bytes(data, policy=parser_policy(max_program_headers=1))
         self.assertEqual(result.reason_code, "elf-program-header-limit")
         self.assertEqual((result.bytes_read, result.program_headers), (ELF64_HEADER_SIZE, ()))
 
     def test_52_huge_section_count_does_not_allocate_from_count(self) -> None:
-        data = build_elf(64, header_overrides={"e_shnum": 65_534})
+        data = build_elf(64, header_overrides={
+            "e_shoff": ELF64_HEADER_SIZE,
+            "e_shnum": 65_534,
+        })
         result = self.parse_bytes(data, policy=parser_policy(max_section_headers=1))
         self.assertEqual(result.reason_code, "elf-section-header-limit")
         self.assertEqual((result.bytes_read, result.section_headers), (ELF64_HEADER_SIZE, ()))
