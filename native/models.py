@@ -113,6 +113,35 @@ class ElfBuildIdStatus(str, Enum):
     UNSUPPORTED = "unsupported"
 
 
+class ElfFeatureState(str, Enum):
+    """Evidence state for one narrowly named ELF feature."""
+
+    PRESENT = "present"
+    ABSENT = "absent"
+    UNKNOWN = "unknown"
+    NOT_APPLICABLE = "not-applicable"
+
+
+@dataclass(frozen=True)
+class ElfHardeningObservation:
+    """Path-free state and canonical reason for one ELF feature."""
+
+    state: ElfFeatureState
+    reason_code: str
+
+
+@dataclass(frozen=True)
+class ElfHardeningMetadata:
+    """Independent conservative observations from trusted ELF metadata."""
+
+    non_executable_stack: ElfHardeningObservation
+    gnu_relro: ElfHardeningObservation
+    bind_now: ElfHardeningObservation
+    full_relro: ElfHardeningObservation
+    pie: ElfHardeningObservation
+    text_relocations: ElfHardeningObservation
+
+
 @dataclass(frozen=True)
 class ElfParserPolicy:
     """Independent resource limits for structural ELF parsing."""
