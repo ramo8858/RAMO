@@ -32,6 +32,7 @@ from ramo.native.models import (
 
 
 GIB = 1024 * 1024 * 1024
+APK_SNAPSHOT_COPY_CHUNK_BYTES = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,15 @@ class ApkPreflightError(ValueError):
         )
 
 
+class ApkSnapshotError(ValueError):
+    """A safe, stable failure raised while capturing an APK snapshot."""
+
+    def __init__(self, reason_code: str, message: str):
+        self.reason_code = reason_code
+        self.message = message
+        super().__init__(f"APK snapshot capture failed [{reason_code}]: {message}")
+
+
 class UnsafeArchivePath(ValueError):
     """An archive entry name cannot map to a safe relative destination."""
 
@@ -119,6 +129,318 @@ _UTF8_FILENAME_FLAG = 0x0800
 
 def _failure(reason_code: str, message: str) -> ApkPreflightResult:
     return ApkPreflightResult(ok=False, reason_code=reason_code, message=message)
+
+
+def _snapshot_failure(reason_code: str, message: str) -> ApkSnapshotError:
+    return ApkSnapshotError(reason_code, message)
+
+
+def _snapshot_open_flags(*, writing: bool) -> int:
+    flags = os.O_WRONLY if writing else os.O_RDONLY
+    if writing:
+        flags |= os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    return flags
+
+
+def _meaningful_identity_matches(before: os.stat_result, after: os.stat_result) -> bool:
+    for field_name in ("st_dev", "st_ino"):
+        before_value = getattr(before, field_name, None)
+        after_value = getattr(after, field_name, None)
+        if before_value is None or after_value is None:
+            continue
+        if field_name == "st_ino" and (before_value == 0 or after_value == 0):
+            continue
+        if before_value != after_value:
+            return False
+    return True
+
+
+def _modification_metadata_matches(
+    before: os.stat_result,
+    after: os.stat_result,
+) -> bool:
+    for nanosecond_field, fallback_field in (
+        ("st_mtime_ns", "st_mtime"),
+        ("st_ctime_ns", "st_ctime"),
+    ):
+        before_value = getattr(before, nanosecond_field, None)
+        after_value = getattr(after, nanosecond_field, None)
+        if before_value is None or after_value is None:
+            before_value = getattr(before, fallback_field, None)
+            after_value = getattr(after, fallback_field, None)
+        if (
+            before_value is not None
+            and after_value is not None
+            and before_value != after_value
+        ):
+            return False
+    return True
+
+
+def _write_snapshot_chunk(destination_fd: int, chunk: bytes) -> None:
+    offset = 0
+    while offset < len(chunk):
+        try:
+            written = os.write(destination_fd, chunk[offset:])
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-write-failed",
+                "The private APK snapshot could not be written.",
+            ) from None
+        if written <= 0 or written > len(chunk) - offset:
+            raise _snapshot_failure(
+                "snapshot-write-failed",
+                "The private APK snapshot could not be written.",
+            )
+        offset += written
+
+
+def capture_apk_snapshot(
+    source: Path,
+    destination: Path,
+    *,
+    max_apk_size_bytes: int = DEFAULT_APK_PREFLIGHT_LIMITS.max_apk_size_bytes,
+) -> None:
+    """Capture one bounded host APK into an exclusive caller-owned destination.
+
+    The successful destination is intended to become RAMO's authoritative byte
+    subject for future full APK validation. Descriptor identity, size, and
+    modification-metadata checks reduce detectable races; they do not prove
+    that an externally writable source was immutable or cryptographically
+    byte-identical throughout capture.
+
+    This primitive performs no ZIP parsing and never reopens the source path.
+    """
+
+    if type(max_apk_size_bytes) is not int or max_apk_size_bytes <= 0:
+        raise _snapshot_failure(
+            "invalid-snapshot-limit",
+            "The APK snapshot size limit must be a positive integer.",
+        )
+
+    candidate = Path(source).expanduser()
+    target = Path(destination)
+    if candidate.suffix.lower() != ".apk":
+        raise _snapshot_failure(
+            "snapshot-source-not-regular-apk",
+            "Snapshot input must be an existing regular file with an .apk suffix.",
+        )
+
+    try:
+        path_stat = os.lstat(candidate)
+    except OSError:
+        raise _snapshot_failure(
+            "snapshot-source-not-regular-apk",
+            "Snapshot input must be an existing regular APK file.",
+        ) from None
+
+    if stat.S_ISLNK(path_stat.st_mode):
+        raise _snapshot_failure(
+            "snapshot-source-symlink",
+            "The APK snapshot source must not be a symbolic link.",
+        )
+    if not stat.S_ISREG(path_stat.st_mode):
+        raise _snapshot_failure(
+            "snapshot-source-not-regular-apk",
+            "Snapshot input must be an existing regular APK file.",
+        )
+    if path_stat.st_size < 0 or path_stat.st_size > max_apk_size_bytes:
+        raise _snapshot_failure(
+            "snapshot-source-size-limit",
+            "The APK snapshot source exceeds the configured file-size limit.",
+        )
+
+    try:
+        parent_stat = os.lstat(target.parent)
+    except OSError:
+        raise _snapshot_failure(
+            "snapshot-destination-parent-invalid",
+            "The private snapshot parent must already be an existing directory.",
+        ) from None
+    if stat.S_ISLNK(parent_stat.st_mode) or not stat.S_ISDIR(parent_stat.st_mode):
+        raise _snapshot_failure(
+            "snapshot-destination-parent-invalid",
+            "The private snapshot parent must already be a non-symlink directory.",
+        )
+
+    source_fd: Optional[int] = None
+    destination_fd: Optional[int] = None
+    destination_created = False
+    capture_complete = False
+    primary_failure: Optional[BaseException] = None
+    try:
+        try:
+            source_fd = os.open(candidate, _snapshot_open_flags(writing=False))
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-source-open-failed",
+                "The APK snapshot source could not be opened safely.",
+            ) from None
+
+        try:
+            opened_stat = os.fstat(source_fd)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-source-stat-failed",
+                "The opened APK snapshot source could not be validated.",
+            ) from None
+
+        if not stat.S_ISREG(opened_stat.st_mode):
+            raise _snapshot_failure(
+                "snapshot-source-not-regular-apk",
+                "The opened APK snapshot source is not a regular file.",
+            )
+        if opened_stat.st_size < 0 or opened_stat.st_size > max_apk_size_bytes:
+            raise _snapshot_failure(
+                "snapshot-source-size-limit",
+                "The opened APK snapshot source exceeds the configured file-size limit.",
+            )
+        if not _meaningful_identity_matches(path_stat, opened_stat):
+            raise _snapshot_failure(
+                "snapshot-source-identity-changed",
+                "The APK snapshot source identity changed before capture.",
+            )
+        if opened_stat.st_size != path_stat.st_size:
+            raise _snapshot_failure(
+                "snapshot-source-size-changed",
+                "The APK snapshot source size changed before capture.",
+            )
+
+        try:
+            destination_fd = os.open(
+                target,
+                _snapshot_open_flags(writing=True),
+                0o600,
+            )
+            destination_created = True
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-destination-create-failed",
+                "The private APK snapshot destination could not be created exclusively.",
+            ) from None
+
+        expected_size = opened_stat.st_size
+        copied = 0
+        while copied < expected_size:
+            requested = min(
+                APK_SNAPSHOT_COPY_CHUNK_BYTES,
+                expected_size - copied,
+            )
+            try:
+                chunk = os.read(source_fd, requested)
+            except OSError:
+                raise _snapshot_failure(
+                    "snapshot-read-failed",
+                    "The APK snapshot source could not be read.",
+                ) from None
+            if not chunk:
+                raise _snapshot_failure(
+                    "snapshot-premature-eof",
+                    "The APK snapshot source ended before its validated size.",
+                )
+            if len(chunk) > requested or copied + len(chunk) > max_apk_size_bytes:
+                raise _snapshot_failure(
+                    "snapshot-source-size-limit",
+                    "The APK snapshot source exceeded its bounded copy limit.",
+                )
+            _write_snapshot_chunk(destination_fd, chunk)
+            copied += len(chunk)
+
+        try:
+            overflow = os.read(source_fd, 1)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-read-failed",
+                "The APK snapshot source could not be read.",
+            ) from None
+        if overflow:
+            raise _snapshot_failure(
+                "snapshot-source-grew",
+                "The APK snapshot source grew during capture.",
+            )
+        if copied != expected_size:
+            raise _snapshot_failure(
+                "snapshot-premature-eof",
+                "The APK snapshot did not match the validated source size.",
+            )
+
+        try:
+            final_stat = os.fstat(source_fd)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-source-stat-failed",
+                "The captured APK snapshot source could not be revalidated.",
+            ) from None
+        if (
+            not stat.S_ISREG(final_stat.st_mode)
+            or not _meaningful_identity_matches(opened_stat, final_stat)
+            or final_stat.st_size != opened_stat.st_size
+            or not _modification_metadata_matches(opened_stat, final_stat)
+        ):
+            raise _snapshot_failure(
+                "snapshot-source-mutated",
+                "The APK snapshot source changed during capture.",
+            )
+
+        try:
+            os.fsync(destination_fd)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-sync-failed",
+                "The private APK snapshot could not be synchronized.",
+            ) from None
+
+        destination_close_fd = destination_fd
+        destination_fd = None
+        try:
+            os.close(destination_close_fd)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-close-failed",
+                "The private APK snapshot could not be closed safely.",
+            ) from None
+        source_close_fd = source_fd
+        source_fd = None
+        try:
+            os.close(source_close_fd)
+        except OSError:
+            raise _snapshot_failure(
+                "snapshot-close-failed",
+                "The APK snapshot source could not be closed safely.",
+            ) from None
+        capture_complete = True
+    except BaseException as error:
+        primary_failure = error
+        raise
+    finally:
+        for open_fd in (destination_fd, source_fd):
+            if open_fd is not None:
+                try:
+                    os.close(open_fd)
+                except OSError:
+                    pass
+        if destination_created and not capture_complete:
+            try:
+                os.unlink(target)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                cleanup_failure = _snapshot_failure(
+                    "snapshot-cleanup-failed",
+                    "A failed private APK snapshot could not be removed.",
+                )
+                if primary_failure is None or isinstance(
+                    primary_failure,
+                    ApkSnapshotError,
+                ):
+                    raise cleanup_failure from primary_failure
+                if hasattr(primary_failure, "add_note"):
+                    primary_failure.add_note(
+                        "Private APK snapshot cleanup also failed."
+                    )
 
 
 def _invalid_zip_end_metadata() -> ApkPreflightResult:

@@ -12,6 +12,7 @@ from typing import Iterator, Optional
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _PROJECT_CONTAINER = _PROJECT_ROOT.parent
 _WORKSPACE_PREFIX = "ramo-scan-"
+_INPUT_CHILD = "input"
 _JADX_CHILD = "jadx"
 _APKTOOL_CHILD = "apktool"
 
@@ -21,6 +22,7 @@ class ScanWorkspace:
     """Paths owned by one active scan and removed when its context exits."""
 
     root: Path
+    input_dir: Path
     jadx_dir: Path
     apktool_dir: Path
 
@@ -78,10 +80,12 @@ def temporary_scan_workspace(
                         "Default scan workspace resolved inside a project-visible path."
                     )
 
+        input_dir = _create_owned_child(root, _INPUT_CHILD)
         jadx_dir = _create_owned_child(root, _JADX_CHILD)
         apktool_dir = _create_owned_child(root, _APKTOOL_CHILD)
         yield ScanWorkspace(
             root=root,
+            input_dir=input_dir,
             jadx_dir=jadx_dir,
             apktool_dir=apktool_dir,
         )
