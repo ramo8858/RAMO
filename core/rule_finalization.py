@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B/5A.3F1 batches."""
+"""Central, terminal CheckResult finalization for the 5A.3B/5A.3F2 batches."""
 
 from __future__ import annotations
 
@@ -144,6 +144,13 @@ _CONTRACTS = (
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
+        rule_id="V5-CLEARTEXT-TRAFFIC",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest", "network_security_config"),
+        applicability="conditional-network-security-config-policy",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
         rule_id="V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
         positive_outcome=CheckOutcome.REVIEW,
         required_sources=("manifest", "network_security_config"),
@@ -183,6 +190,20 @@ _CONTRACTS = (
         positive_outcome=CheckOutcome.FAIL,
         required_sources=("jadx_source", "apktool_tree"),
         applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-USER-ADDED-TRUST-ANCHORS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest", "network_security_config"),
+        applicability="conditional-network-security-config-policy",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-USER-ADDED-TRUST-ANCHORS-SCOPED",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest", "network_security_config"),
+        applicability="network-security-config-reference",
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
@@ -370,16 +391,19 @@ def _positive_result(
     findings: list[Finding],
     *,
     outcome: CheckOutcome | None = None,
+    required_sources: tuple[str, ...] | None = None,
 ) -> CheckResult:
-    required_sources = contract.required_sources
+    effective_sources = (
+        contract.required_sources if required_sources is None else required_sources
+    )
     return CheckResult(
         rule_id=contract.rule_id,
         outcome=outcome or contract.positive_outcome,
         confidence=_strongest_confidence(findings),
         reason_code="finding-present",
-        required_sources=required_sources,
-        available_sources=_available_sources(ctx, required_sources),
-        coverage_notes=_coverage_notes(ctx, required_sources),
+        required_sources=effective_sources,
+        available_sources=_available_sources(ctx, effective_sources),
+        coverage_notes=_coverage_notes(ctx, effective_sources),
         finding_count=len(findings),
     )
 
@@ -527,6 +551,80 @@ def _finalize_scoped_cleartext(ctx: AnalysisContext, contract: RuleResultContrac
     return _with_rule_id(result, contract.rule_id)
 
 
+def _conditional_nsc_required_sources(ctx: AnalysisContext) -> tuple[str, ...]:
+    """Use Manifest alone only when complete source health proves no NSC reference."""
+    if (
+        _source_state(ctx, "manifest") is SourceState.COMPLETE
+        and not ctx.report.manifest.network_security_config
+    ):
+        return ("manifest",)
+    return ("manifest", "network_security_config")
+
+
+def _finalize_conditional_nsc_rule(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+) -> CheckResult:
+    required_sources = _conditional_nsc_required_sources(ctx)
+    findings = _findings_for(ctx, contract.rule_id)
+    if findings:
+        return _positive_result(
+            ctx,
+            contract,
+            findings,
+            required_sources=required_sources,
+        )
+    result = _source_outcome(
+        ctx,
+        required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
+def _finalize_scoped_user_trust(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+) -> CheckResult:
+    findings = _findings_for(ctx, contract.rule_id)
+    manifest_complete = _source_state(ctx, "manifest") is SourceState.COMPLETE
+    has_nsc_reference = bool(ctx.report.manifest.network_security_config)
+    if manifest_complete and not has_nsc_reference:
+        if findings:
+            raise ValueError(
+                "V5-USER-ADDED-TRUST-ANCHORS-SCOPED has a Finding while NSC "
+                "applicability is false"
+            )
+        return CheckResult(
+            rule_id=contract.rule_id,
+            outcome=CheckOutcome.NOT_APPLICABLE,
+            confidence="Medium",
+            reason_code="network-config-not-referenced",
+            required_sources=("manifest",),
+            available_sources=("manifest",),
+            coverage_notes=(),
+        )
+
+    required_sources = ("manifest", "network_security_config")
+    if findings:
+        return _positive_result(
+            ctx,
+            contract,
+            findings,
+            required_sources=required_sources,
+        )
+    result = _source_outcome(
+        ctx,
+        required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
 _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResult]] = {
     "V2-WORLD-READABLE-WRITABLE": _finalize_unknown_only_rule,
     "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE": _finalize_unknown_only_rule,
@@ -545,12 +643,15 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V4-SENSITIVE-COOKIE-MANAGEMENT": _finalize_unknown_only_rule,
     "V4-WEBVIEW-SAVE-PASSWORD": _finalize_unknown_only_rule,
     "V4-BIOMETRIC-ENROLLMENT-INVALIDATION": _finalize_unknown_only_rule,
+    "V5-CLEARTEXT-TRAFFIC": _finalize_conditional_nsc_rule,
     "V5-CLEARTEXT-DOMAIN-EXCEPTIONS": _finalize_scoped_cleartext,
     "V5-HTTP-URL-LITERALS": _finalize_unknown_only_rule,
     "V5-WEAK-TLS": _finalize_unknown_only_rule,
     "V5-TRUSTMANAGER-ACCEPT-ALL": _finalize_unknown_only_rule,
     "V5-HOSTNAME-VERIFIER-BYPASS": _finalize_unknown_only_rule,
     "V5-WEBVIEW-SSL-BYPASS": _finalize_unknown_only_rule,
+    "V5-USER-ADDED-TRUST-ANCHORS": _finalize_conditional_nsc_rule,
+    "V5-USER-ADDED-TRUST-ANCHORS-SCOPED": _finalize_scoped_user_trust,
     "V5-SENSITIVE-ARTIFACTS-IN-APP": _finalize_unknown_only_rule,
     "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
     "V6-EXPORTED-COMPONENTS-NO-PERMISSION": _finalize_unknown_only_rule,
@@ -570,11 +671,11 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B/5A.3F1 result population against Findings."""
+    """Validate the terminal 5A.3B/5A.3F2 result population against Findings."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3F1 contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3F2 contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")

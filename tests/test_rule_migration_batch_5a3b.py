@@ -90,7 +90,7 @@ class FinalizerFoundationTests(unittest.TestCase):
         run_migrated_rule_groups(ctx)
         return ctx
 
-    def test_exact_thirty_four_migrated_contracts_exist_in_registry_order(self) -> None:
+    def test_exact_thirty_seven_migrated_contracts_exist_in_registry_order(self) -> None:
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(MIGRATED_RULE_IDS))
         self.assertEqual(
             MIGRATED_RULE_IDS,
@@ -112,12 +112,15 @@ class FinalizerFoundationTests(unittest.TestCase):
                 "V4-SENSITIVE-COOKIE-MANAGEMENT",
                 "V4-WEBVIEW-SAVE-PASSWORD",
                 "V4-BIOMETRIC-ENROLLMENT-INVALIDATION",
+                "V5-CLEARTEXT-TRAFFIC",
                 "V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
                 "V5-HTTP-URL-LITERALS",
                 "V5-WEAK-TLS",
                 "V5-TRUSTMANAGER-ACCEPT-ALL",
                 "V5-HOSTNAME-VERIFIER-BYPASS",
                 "V5-WEBVIEW-SSL-BYPASS",
+                "V5-USER-ADDED-TRUST-ANCHORS",
+                "V5-USER-ADDED-TRUST-ANCHORS-SCOPED",
                 "V5-SENSITIVE-ARTIFACTS-IN-APP",
                 "V6-DEPRECATED-PERMISSIONS",
                 "V6-EXPORTED-COMPONENTS-NO-PERMISSION",
@@ -132,11 +135,11 @@ class FinalizerFoundationTests(unittest.TestCase):
             ),
         )
 
-    def test_finalization_creates_exactly_thirty_four_registry_ordered_results(self) -> None:
+    def test_finalization_creates_exactly_thirty_seven_registry_ordered_results(self) -> None:
         ctx = self._complete_no_reference_context()
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 34)
+        self.assertEqual(len(results), 37)
         self.assertEqual(set(result.rule_id for result in results), set(MIGRATED_RULE_IDS))
         other_rule_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(MIGRATED_RULE_IDS)
         self.assertFalse(set(result.rule_id for result in results) & other_rule_ids)

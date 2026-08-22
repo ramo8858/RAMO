@@ -121,18 +121,21 @@ def finding(rule_id: str, *, status: str = "Risky", confidence: str = "Medium") 
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_exact_thirty_four_migrated_ids_use_global_registry_order(self) -> None:
+    def test_exact_thirty_seven_migrated_ids_use_global_registry_order(self) -> None:
         expected = NEW_RULE_IDS[:5] + ("V2-ALLOW-BACKUP",) + NEW_RULE_IDS[5:] + (
             "V4-THIRD-PARTY-COOKIES",
             "V4-SENSITIVE-COOKIE-MANAGEMENT",
             "V4-WEBVIEW-SAVE-PASSWORD",
             "V4-BIOMETRIC-ENROLLMENT-INVALIDATION",
+            "V5-CLEARTEXT-TRAFFIC",
             "V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
             "V5-HTTP-URL-LITERALS",
             "V5-WEAK-TLS",
             "V5-TRUSTMANAGER-ACCEPT-ALL",
             "V5-HOSTNAME-VERIFIER-BYPASS",
             "V5-WEBVIEW-SSL-BYPASS",
+            "V5-USER-ADDED-TRUST-ANCHORS",
+            "V5-USER-ADDED-TRUST-ANCHORS-SCOPED",
             "V5-SENSITIVE-ARTIFACTS-IN-APP",
             "V6-DEPRECATED-PERMISSIONS",
             "V6-EXPORTED-COMPONENTS-NO-PERMISSION",
@@ -159,7 +162,7 @@ class MigrationSetTests(unittest.TestCase):
         results = finalize_migrated_rule_results(ctx)
 
         self.assertEqual(tuple(result.rule_id for result in results), expected)
-        self.assertEqual(len(results), 34)
+        self.assertEqual(len(results), 37)
         other_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(expected)
         self.assertFalse(set(result.rule_id for result in results) & other_ids)
 

@@ -52,9 +52,6 @@ EXPECTED_SOURCES = {
 }
 
 UNMIGRATED_RULE_IDS = (
-    "V5-CLEARTEXT-TRAFFIC",
-    "V5-USER-ADDED-TRUST-ANCHORS",
-    "V5-USER-ADDED-TRUST-ANCHORS-SCOPED",
     "V7-WEAK-OBFUSCATION-HEURISTIC",
     "V8-ROOT-DETECTION",
     "V8-ANTI-DEBUG",
@@ -140,13 +137,13 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetAndSourceTests(unittest.TestCase):
-    def test_exact_thirty_four_migrated_ids_and_nine_unmigrated_ids(self) -> None:
+    def test_exact_thirty_seven_migrated_ids_and_six_unmigrated_ids(self) -> None:
         registry_ids = tuple(entry.rule_id for entry in RULE_REGISTRY)
         expected_migrated = tuple(
             rule_id for rule_id in registry_ids if rule_id not in UNMIGRATED_RULE_IDS
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected_migrated)
-        self.assertEqual(len(MIGRATED_RULE_IDS), 34)
+        self.assertEqual(len(MIGRATED_RULE_IDS), 37)
         self.assertEqual(
             tuple(rule_id for rule_id in registry_ids if rule_id not in MIGRATED_RULE_IDS),
             UNMIGRATED_RULE_IDS,
@@ -157,7 +154,7 @@ class MigrationSetAndSourceTests(unittest.TestCase):
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 34)
+        self.assertEqual(len(results), 37)
         self.assertFalse({result.rule_id for result in results} & set(UNMIGRATED_RULE_IDS))
 
     def test_finalization_is_terminal_atomic_and_detects_late_findings(self) -> None:
