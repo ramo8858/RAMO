@@ -26,6 +26,22 @@ class NativeInventoryPolicy:
 DEFAULT_NATIVE_INVENTORY_POLICY = NativeInventoryPolicy()
 
 
+@dataclass(frozen=True)
+class NativeIntegrationPolicy:
+    """Trusted aggregate limits for one internal Native coordination pass."""
+
+    max_full_parse_results: int = 8
+    max_total_elf_read_bytes: int = 256 * MIB
+
+    def __post_init__(self) -> None:
+        for field_name, value in vars(self).items():
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{field_name} must be a positive integer.")
+
+
+DEFAULT_NATIVE_INTEGRATION_POLICY = NativeIntegrationPolicy()
+
+
 def native_logical_key(logical_path: str) -> str:
     """Return a deterministic comparison key for a safe logical APK path."""
 
@@ -340,3 +356,55 @@ class ElfParseResult:
     section_headers: tuple[ElfSectionHeader, ...] = ()
     dynamic: ElfDynamicMetadata | None = None
     build_id_metadata: ElfBuildIdMetadata = ABSENT_ELF_BUILD_ID_METADATA
+
+
+NATIVE_INTEGRATION_REASON_CODES = frozenset((
+    "native-elf-result-limit",
+    "native-elf-read-budget",
+))
+
+
+@dataclass(frozen=True)
+class NativeBinaryAnalysis:
+    """Path-free result for one reconciled extracted Native candidate."""
+
+    logical_path: str
+    abi: str
+    parse_result: ElfParseResult | None
+    hardening: ElfHardeningMetadata | None
+    integration_reason_code: str | None
+
+    def __post_init__(self) -> None:
+        if self.parse_result is None:
+            if self.hardening is not None:
+                raise ValueError("An uninvoked parser cannot have hardening metadata.")
+            if self.integration_reason_code not in NATIVE_INTEGRATION_REASON_CODES:
+                raise ValueError("An uninvoked parser requires an approved integration reason.")
+            return
+
+        if not isinstance(self.parse_result, ElfParseResult):
+            raise TypeError("parse_result must be an ElfParseResult or None.")
+        if self.integration_reason_code is not None:
+            raise ValueError("An invoked parser cannot have an integration reason.")
+        if self.parse_result.status is ElfParseStatus.PARSED:
+            if self.hardening is None:
+                raise ValueError("A parsed ELF result requires hardening metadata.")
+        elif self.hardening is not None:
+            raise ValueError("A non-parsed ELF result cannot have hardening metadata.")
+
+
+@dataclass(frozen=True)
+class NativeScanAnalysis:
+    """Path-free bounded internal Native analysis for one APK scan."""
+
+    binaries: tuple[NativeBinaryAnalysis, ...]
+    flutter_packaging: FlutterPackagingMetadata
+    total_elf_bytes_read: int
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.total_elf_bytes_read, bool)
+            or not isinstance(self.total_elf_bytes_read, int)
+            or self.total_elf_bytes_read < 0
+        ):
+            raise ValueError("total_elf_bytes_read must be a non-negative integer.")

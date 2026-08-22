@@ -2,11 +2,11 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 6B5 - Conservative Flutter Packaging Identification
+## Active plan: Milestone 6B6A - Internal Budgeted Native Analysis Coordinator
 
 ### Goal
 
-Add a pure internal classifier over accepted authoritative Native inventory metadata for conservative Flutter native-packaging observations without changing ingestion, extraction, parsing, or production behavior.
+Add a bounded internal coordinator over the accepted Native inventory, reconciliation, ELF parser, hardening evaluator, and Flutter classifier without changing production orchestration, SourceHealth, rules, or reports.
 
 ### In scope
 
@@ -18,64 +18,67 @@ Add a pure internal classifier over accepted authoritative Native inventory meta
 - **Milestone 6B3B accepted at `bd6a901`:** bounded SysV/GNU-hash dynamic-symbol counts, symbols, imports, and exports.
 - **Milestone 6B3C accepted at `0221f31`:** bounded PT_NOTE walking and GNU Build ID metadata.
 - **Milestone 6B4 accepted at `868383b`:** conservative internal ELF hardening semantics.
-- **Milestone 6B5 implemented / pending acceptance:** conservative internal Flutter packaging identification.
-- Keep next work separate: 6B6 Native/Flutter integration; 6B7 reporting/evaluation.
+- **Milestone 6B5 accepted at `83e5347`:** conservative internal Flutter packaging identification.
+- **Milestone 6B6 architecture audit accepted:** the production flow, trust boundaries, SourceHealth semantics, cumulative resource limits, and public compatibility were reviewed read-only.
+- **Milestone 6B6A implemented / pending acceptance:** internal budgeted Native coordinator with no production caller.
+- Keep next work separate: 6B6B production hookup and truthful `native_binary` SourceHealth; 6B6C optional ABI/machine correlation; 6B7 reporting/evaluation.
 
 ### Out of scope
 
-- Dart code/snapshot/AOT parsing, `libapp.so` or `libflutter.so` binary semantics, Flutter/Dart/engine versioning, build-mode inference, engine vulnerability, or CVE inference.
-- ELF parsing, hardening evaluation, Native ownership decisions, Native rules, findings, recommendations, severity, confidence percentages, or security scores.
-- ZIP re-walking, extraction truth, scanner/orchestration/SourceHealth integration, public report schemas, reporters, CLI behavior, Native inventory/reconciliation changes, runtime containment, Safe APK preflight, Manifest, or NSC changes.
-- Dependencies, real/private APKs, Flutter SDK, compiled fixtures, external ELF/Android tools, network access, commits, or Kali acceptance.
+- Scanner/orchestration/`AnalysisContext` hookup, `native_binary` or `native_strings` SourceHealth changes, reconciliation redesign, or content-identity verification.
+- Public report/schema/CLI changes, rules, findings, CheckResults, recommendations, severity, confidence, risk scores, or security claims.
+- ABI normalization or ELF-machine correlation, Native ownership classification, Dart/AOT parsing, Flutter version/build-mode inference, CVE matching, or external Native tools.
+- Dependencies, real/private APKs, compiled fixtures, JADX, Apktool, compilers, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Baseline `868383bc27cc683c907e882b06eb20bd0e8f6876` is accepted with 792/792 Kali tests.
-- Current Native structured analysis remains intentionally unsupported in production until later per-library orchestration proves complete coverage.
-- The accepted 6B1 inventory preserves validated case-sensitive logical paths, final filenames, ABI classification, retained entries, and explicit completeness flags; no extraction reconciliation or schema change is needed for packaging truth.
+- Baseline `83e5347bd477d38310ddd923e087fd72112eb1e8` is accepted with 847/847 Kali tests.
+- The accepted reconciliation correlates authoritative logical identity to a selected extracted candidate by normalized logical key and uncompressed-size equality; it does not prove byte identity.
+- Native structured analysis remains intentionally unsupported in production until 6B6B atomically adds orchestration and truthful SourceHealth.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Models | `native/models.py` | Add exact Flutter packaging state, per-ABI facts, and top-level frozen metadata. |
-| Classifier | `native/flutter.py` | Identify exact standard per-ABI pairs and conservative nonstandard/truncated states from authoritative inventory only. |
-| Tests/docs | `tests/test_flutter_packaging_6b5.py`, `PLANS.md` | Cover models, purity, exact paths, pairing, degradation, isolation, scope, and accepted production regressions; record active milestone status. |
+| Models | `native/models.py` | Add exact frozen integration policy, per-library analysis, and APK-level analysis models with fail-closed invariants. |
+| Coordinator | `native/analysis.py` | Analyze only reconciliation matches in logical-path order under full-result and cumulative-read budgets; classify Flutter once. |
+| Tests/docs | `tests/test_native_integration_6b6a.py`, `PLANS.md` | Cover models, eligibility, determinism, budgets, isolation, privacy, and zero production integration; record milestone status and blocker. |
 
 ### Security and privacy assumptions
 
-- Every inventory field originated from attacker-controlled APK metadata but has already passed the accepted bounded preflight trust path.
-- The classifier consumes only immutable retained inventory metadata and never re-walks the ZIP, reads files or ELF payloads, invokes parsers/tools, or consults extracted output.
-- Results retain only state, canonical reason, and sorted ABI-level booleans: no archive/physical paths, sizes, hashes, usernames, exception text, or binary contents.
+- Every inventory field and extracted candidate originates from attacker-controlled APK/tool output; identity is authoritative only at the logical inventory level.
+- Eligible physical parser inputs come exclusively from `NativeReconciliation.matches`; the coordinator never discovers, filters, hashes, or executes binaries.
+- Returned state contains logical APK identity, bounded parser metadata, hardening metadata, Flutter packaging metadata, and accounting only—never physical paths, workspaces, tool output, or arbitrary errors.
 - Windows is the authoring/test host; Kali remains the scanner execution and acceptance environment.
 
 ### Design decisions
 
-- Recognize only exact case-sensitive final basenames `libflutter.so` and `libapp.so`; a standard pair requires exact `lib/<abi>/<basename>` paths within the same non-empty ABI.
-- Retained nonstandard paths with exact Flutter basenames may support `PARTIAL` but never create ABI rows or a detected pair.
-- Any retained standard complete pair proves `DETECTED`; incomplete overall inventory changes only its reason to `flutter-packaging-detected-partial-inventory` because retained entries remain authoritative.
-- Incomplete inventory with no retained Flutter signal is `UNKNOWN`; any retained half/nonstandard exact signal is `PARTIAL`; complete negative coverage is `ABSENT`.
-- Ignore reconciliation, extracted files, ELF status, hardening, symbols, and Build ID, and keep `native_binary`/`native_strings` production behavior unchanged.
+- Process exactly `reconciliation.matches`, sorted by authoritative `archive_entry.logical_path`; duplicate logical paths are invariant failures.
+- Retain at most eight full parser results by default and reserve the accepted full per-file read budget before each invocation under a 256 MiB APK-level read ceiling.
+- Invoke each eligible analyzed candidate exactly once; validate non-negative bounded parser accounting and parser-observed size equality with the authoritative declared uncompressed size.
+- Evaluate hardening only for `PARSED`; retain expected parser statuses and continue; propagate unexpected failures.
+- Compute Flutter packaging exactly once from authoritative inventory, independently of reconciliation and ELF outcomes.
+- Keep physical paths ephemeral and preserve `libapp.so`/`libflutter.so` ELF eligibility independently of legacy string exclusions.
 
 ### Verification
 
-- Focused tests cover exact models, purity/no-I/O, complete/incomplete absence, exact and wrong-case names, same/split/multiple ABI pairs, nonstandard paths, truncation, isolation, deterministic output, deferred scope, and production regressions.
-- Explicit 6B4, 6B3C, 6B3B, 6B3A, 6B2, 6B1, ingestion/preflight, SourceHealth, privacy, and redaction modules protect accepted behavior.
+- Focused tests cover exact models, eligibility, logical-path ordering, duplicate detection, exactly-once calls, expected-status isolation, result/read budgets, size/accounting invariants, Flutter isolation, path privacy, and scope.
+- Explicit 6B5, 6B4, 6B3C, 6B3B, 6B3A, 6B2, 6B1, ingestion/preflight, SourceHealth, privacy, redaction, and containment modules protect accepted behavior.
 - Windows verification uses isolated Python 3.14 bytecode output, full discovery, tracked/no-index whitespace checks, and complete status/diff review.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- Filenames and layout are packaging signals only; even `DETECTED` does not prove framework certainty, version, build mode, code ownership, vulnerability, or CVE applicability.
-- Truncated inventory cannot support a negative absence claim; retained complete pairs remain positive authoritative facts while overall coverage remains disclosed by reason code.
-- Nonstandard exact basenames are deliberately retained only as a coarse partial signal and are not paired under an `unknown` ABI.
-- Reverting the additive models, classifier, focused tests, and active-plan update restores 6B4 without affecting reports or stored data.
+- Size-matched extraction does not prove byte-for-byte identity with the APK entry. Before 6B6B permits `native_binary COMPLETE`, decide whether this correspondence is sufficient or add a separate bounded content-identity verification step.
+- Full parser results retain large bounded structures; the eight-result and 256 MiB read defaults limit aggregate exposure but may reduce future coverage and must remain explicit.
+- Reverting the additive models, coordinator, focused tests, and active-plan update restores the accepted 6B5 production behavior unchanged.
 
 ### Done criteria
 
-- Exact standard same-ABI pairs, incomplete pairs, nonstandard signals, and complete/incomplete negative inventory produce the requested deterministic states and canonical reason codes.
-- ABI rows are unique, path-free, and lexically sorted; repeated and reordered evaluation is identical and does not mutate inventory.
-- No ingestion, reconciliation, ELF, hardening, scanner, orchestration, SourceHealth, rule, report, reporter, CLI, Native string, or Native binary behavior changes.
+- Returned models contain exactly the requested fields and enforce all parse/hardening/integration-reason/accounting invariants.
+- Only reconciliation matches are represented, in authoritative logical-path order; every entry is retained as a full or lightweight result without physical-path leakage.
+- Parser, hardening, and Flutter invocation counts, budget behavior, expected failure isolation, and unexpected failure propagation are deterministic and tested.
+- No ingestion, reconciliation, parser semantics, scanner, orchestration, AnalysisContext, SourceHealth, rule, report, reporter, CLI, Native string, or production Native binary behavior changes.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal
