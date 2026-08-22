@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B/5A.3E batches."""
+"""Central, terminal CheckResult finalization for the 5A.3B/5A.3F1 batches."""
 
 from __future__ import annotations
 
@@ -57,6 +57,13 @@ _CONTRACTS = (
         positive_outcome=CheckOutcome.REVIEW,
         required_sources=("jadx_source", "apktool_tree"),
         applicability="developer-owned-code-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V2-ALLOW-BACKUP",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest",),
+        applicability="manifest-backup-configuration",
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
@@ -197,6 +204,13 @@ _CONTRACTS = (
         positive_outcome=CheckOutcome.REVIEW,
         required_sources=("manifest",),
         applicability="parsed-manifest-component-observation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-CUSTOM-URL-SCHEMES",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest",),
+        applicability="parsed-manifest-custom-scheme-declaration",
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
@@ -406,6 +420,48 @@ def _finalize_unknown_only_rule(ctx: AnalysisContext, contract: RuleResultContra
     return _with_rule_id(result, contract.rule_id)
 
 
+def _manifest_declares_custom_scheme(ctx: AnalysisContext) -> bool:
+    """True when the complete parsed Manifest inventory has a non-HTTP(S) scheme."""
+    return any(
+        scheme.strip().lower() not in {"http", "https"}
+        for component in ctx.report.manifest.components
+        for scheme in component.schemes
+        if scheme.strip()
+    )
+
+
+def _finalize_custom_url_schemes(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+) -> CheckResult:
+    findings = _findings_for(ctx, contract.rule_id)
+    if findings:
+        return _positive_result(ctx, contract, findings)
+
+    result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
+    )
+    if (
+        result.outcome is CheckOutcome.UNKNOWN
+        and result.reason_code == "semantic-negative-not-provable"
+        and not _manifest_declares_custom_scheme(ctx)
+    ):
+        return CheckResult(
+            rule_id=contract.rule_id,
+            outcome=CheckOutcome.NOT_APPLICABLE,
+            confidence="Medium",
+            reason_code="no-custom-scheme-declared",
+            required_sources=contract.required_sources,
+            available_sources=result.available_sources,
+            coverage_notes=result.coverage_notes,
+        )
+    return _with_rule_id(result, contract.rule_id)
+
+
 def _finalize_manifest_boolean(
     ctx: AnalysisContext,
     contract: RuleResultContract,
@@ -477,6 +533,7 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V2-EXTERNAL-STORAGE-SENSITIVE": _finalize_unknown_only_rule,
     "V2-SENSITIVE-LOGGING": _finalize_unknown_only_rule,
     "V2-CLIPBOARD-SENSITIVE": _finalize_unknown_only_rule,
+    "V2-ALLOW-BACKUP": _finalize_unknown_only_rule,
     "V2-HARDCODED-SECRETS": _finalize_unknown_only_rule,
     "V3-WEAK-HASH": _finalize_unknown_only_rule,
     "V3-WEAK-CIPHER": _finalize_unknown_only_rule,
@@ -497,6 +554,7 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V5-SENSITIVE-ARTIFACTS-IN-APP": _finalize_unknown_only_rule,
     "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
     "V6-EXPORTED-COMPONENTS-NO-PERMISSION": _finalize_unknown_only_rule,
+    "V6-CUSTOM-URL-SCHEMES": _finalize_custom_url_schemes,
     "V6-RAW-SQL-CONCAT": _finalize_unknown_only_rule,
     "V6-OS-COMMAND-EXEC": _finalize_unknown_only_rule,
     "V6-WEBVIEW-JS-INTERFACE": _finalize_unknown_only_rule,
@@ -512,11 +570,11 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B/5A.3E result population against Findings."""
+    """Validate the terminal 5A.3B/5A.3F1 result population against Findings."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3E contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3F1 contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")

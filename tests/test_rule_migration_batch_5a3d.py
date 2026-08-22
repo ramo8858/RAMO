@@ -107,13 +107,14 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_exact_thirty_two_migrated_ids_follow_registry_order(self) -> None:
+    def test_exact_thirty_four_migrated_ids_follow_registry_order(self) -> None:
         expected = (
             "V2-WORLD-READABLE-WRITABLE",
             "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE",
             "V2-EXTERNAL-STORAGE-SENSITIVE",
             "V2-SENSITIVE-LOGGING",
             "V2-CLIPBOARD-SENSITIVE",
+            "V2-ALLOW-BACKUP",
             "V2-HARDCODED-SECRETS",
             "V3-WEAK-HASH",
             "V3-WEAK-CIPHER",
@@ -126,6 +127,7 @@ class MigrationSetTests(unittest.TestCase):
             *NEW_RULE_IDS[4:],
             "V6-DEPRECATED-PERMISSIONS",
             "V6-EXPORTED-COMPONENTS-NO-PERMISSION",
+            "V6-CUSTOM-URL-SCHEMES",
             "V6-RAW-SQL-CONCAT",
             "V6-OS-COMMAND-EXEC",
             "V6-WEBVIEW-JS-INTERFACE",
@@ -141,7 +143,7 @@ class MigrationSetTests(unittest.TestCase):
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), expected)
-        self.assertEqual(len(results), 32)
+        self.assertEqual(len(results), 34)
         self.assertFalse(
             set(result.rule_id for result in results)
             & ({entry.rule_id for entry in RULE_REGISTRY} - set(expected))
