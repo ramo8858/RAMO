@@ -27,6 +27,7 @@ from ramo.core.ingestion import (
     DEFAULT_APK_PREFLIGHT_LIMITS,
     ApkPreflightError,
     ApkPreflightLimits,
+    capture_apk_snapshot,
     preflight_apk,
 )
 from ramo.native.models import (
@@ -278,19 +279,11 @@ def scan_apk(
     workspace_parent: Optional[Path] = None,
     runtime_containment: Optional[RuntimeContainmentBackend] = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
-    apk_path = apk_path.expanduser()
-    preflight = preflight_apk(
-        apk_path,
-        limits=preflight_limits,
-        native_policy=native_inventory_policy,
-    )
-    if not preflight.ok:
-        raise ApkPreflightError(preflight)
-    apk_path = apk_path.resolve(strict=True)
+    original_apk_path = Path(apk_path).expanduser()
     containment = runtime_containment or create_runtime_containment()
     containment.ensure_supported()
 
-    slug = safe_output_slug(apk_path.stem)
+    slug = safe_output_slug(original_apk_path.stem)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     txt_path = out_base / f"RAMO_{slug}_{stamp}.txt" if enable_log else None
@@ -298,37 +291,12 @@ def scan_apk(
     json_path = out_base / f"RAMO_{slug}_{stamp}.json" if enable_log else None
 
     path_privacy = PathPrivacy(
-        apk_path=apk_path,
+        apk_path=original_apk_path,
         output_root=out_base,
         repository_root=Path(__file__).resolve().parent,
     )
     sensitive_redactor = SensitiveRedactor()
-    out = Output(
-        enable_color=not no_color,
-        txt_path=txt_path,
-        text_sanitizer=path_privacy.sanitize_text,
-        external_text_sanitizer=lambda text: path_privacy.sanitize_text(
-            text,
-            external=True,
-        ),
-        path_formatter=path_privacy.public_path,
-        sensitive_redactor=sensitive_redactor,
-    )
-    banner(out)
-    start = time.time()
-    started_at = str(datetime.now())
-    report = ReportModel(
-        tool_name=TOOL_NAME,
-        tool_tagline=TOOL_TAGLINE,
-        tool_version=TOOL_VERSION,
-        apk_path=str(apk_path),
-        apk_name=apk_path.name,
-        output_base=str(out_base),
-        started_at=started_at,
-        apk_size_mb=file_size_mb(apk_path),
-        md5=hash_file(apk_path, "md5"),
-        sha256=hash_file(apk_path, "sha256"),
-    )
+    out: Optional[Output] = None
 
     try:
         with temporary_scan_workspace(parent=workspace_parent) as workspace:
@@ -339,16 +307,56 @@ def scan_apk(
                 jadx_root=jadx_dir,
                 apktool_root=apktool_dir,
             )
+            authoritative_apk = workspace.input_dir / "source.apk"
+            capture_apk_snapshot(
+                original_apk_path,
+                authoritative_apk,
+                max_apk_size_bytes=preflight_limits.max_apk_size_bytes,
+            )
+            preflight = preflight_apk(
+                authoritative_apk,
+                limits=preflight_limits,
+                native_policy=native_inventory_policy,
+            )
+            if not preflight.ok:
+                raise ApkPreflightError(preflight)
+
+            out = Output(
+                enable_color=not no_color,
+                txt_path=txt_path,
+                text_sanitizer=path_privacy.sanitize_text,
+                external_text_sanitizer=lambda text: path_privacy.sanitize_text(
+                    text,
+                    external=True,
+                ),
+                path_formatter=path_privacy.public_path,
+                sensitive_redactor=sensitive_redactor,
+            )
+            banner(out)
+            start = time.time()
+            started_at = str(datetime.now())
+            report = ReportModel(
+                tool_name=TOOL_NAME,
+                tool_tagline=TOOL_TAGLINE,
+                tool_version=TOOL_VERSION,
+                apk_path=str(original_apk_path),
+                apk_name=original_apk_path.name,
+                output_base=str(out_base),
+                started_at=started_at,
+                apk_size_mb=file_size_mb(authoritative_apk),
+                md5=hash_file(authoritative_apk, "md5"),
+                sha256=hash_file(authoritative_apk, "sha256"),
+            )
 
             out.line(f"[+] Scan started at: {started_at}")
-            out.line(f"[+] APK path: {apk_path}")
+            out.line(f"[+] APK path: {original_apk_path}")
             out.line(f"[+] Output base: {out_base}")
             out.line("")
             out.c(COLOR_BROWN)
             out.line("==>> APK Information")
             out.c(COLOR_RESET)
             out.hr()
-            out.line(f"    Name: {apk_path.name}")
+            out.line(f"    Name: {original_apk_path.name}")
             out.line(f"    Size: {report.apk_size_mb:.2f} MB")
             out.line(f"    MD5: {report.md5}")
             out.line(f"    SHA256: {report.sha256}")
@@ -356,7 +364,7 @@ def scan_apk(
 
             jadx_run = run_command(
                 out,
-                cmd=["jadx", "--deobf", str(apk_path), "-d", str(jadx_dir)],
+                cmd=["jadx", "--deobf", str(authoritative_apk), "-d", str(jadx_dir)],
                 what="jadx (Java/Kotlin/resources decompile)",
                 timeout_seconds=timeout_seconds,
                 cwd=workspace.root,
@@ -380,18 +388,18 @@ def scan_apk(
 
             apktool_layout_dir: Optional[Path] = None
             if skip_apktool:
-                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="skipped by CLI flag"))
+                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="skipped by CLI flag"))
                 report.partial_scan = True
                 report.warnings.append("apktool step was skipped by configuration; Smali/native/resource coverage is partial.")
             elif not tool_exists("apktool"):
-                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(apk_path)], status="skipped", note="apktool not found in PATH"))
+                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="apktool not found in PATH"))
                 report.partial_scan = True
                 report.warnings.append("apktool is not available in PATH; Smali/native/resource coverage is partial.")
             else:
                 apktool_layout_dir = apktool_dir
                 apktool_run = run_command(
                     out,
-                    cmd=["apktool", "d", "-f", str(apk_path), "-o", str(apktool_dir)],
+                    cmd=["apktool", "d", "-f", str(authoritative_apk), "-o", str(apktool_dir)],
                     what="apktool (Smali/resources/native extract)",
                     timeout_seconds=timeout_seconds,
                     cwd=workspace.root,
@@ -465,7 +473,8 @@ def scan_apk(
 
             return True, txt_path, html_path, json_path
     finally:
-        out.close()
+        if out is not None:
+            out.close()
 
 
 def iter_apks_in_dir(root: Path) -> list[Path]:

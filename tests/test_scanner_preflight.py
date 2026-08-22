@@ -9,7 +9,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ramo.core.ingestion import DEFAULT_APK_PREFLIGHT_LIMITS, ApkPreflightError
+from ramo.core.ingestion import (
+    DEFAULT_APK_PREFLIGHT_LIMITS,
+    ApkPreflightError,
+    ApkSnapshotError,
+)
 from ramo.models import DecompiledLayout, ToolRun
 from ramo.scanner import scan_apk
 from ramo.tests.runtime_fakes import TestRuntimeContainment
@@ -60,18 +64,22 @@ class ScannerPreflightTests(unittest.TestCase):
                 run_command.assert_not_called()
                 tool_exists.assert_not_called()
 
-    def test_scanner_passes_overridden_limits_to_preflight_before_tools(self) -> None:
+    def test_scanner_passes_overridden_size_limit_to_capture_before_preflight(self) -> None:
         apk = self.write_valid_apk("limit.apk")
         limits = replace(
             DEFAULT_APK_PREFLIGHT_LIMITS,
             max_apk_size_bytes=apk.stat().st_size - 1,
         )
 
-        with patch("ramo.scanner.run_command") as run_command:
-            with self.assertRaises(ApkPreflightError) as raised:
+        with (
+            patch("ramo.scanner.preflight_apk") as preflight,
+            patch("ramo.scanner.run_command") as run_command,
+        ):
+            with self.assertRaises(ApkSnapshotError) as raised:
                 self.scan(apk, preflight_limits=limits)
 
-        self.assertEqual(raised.exception.result.reason_code, "apk-size-limit")
+        self.assertEqual(raised.exception.reason_code, "snapshot-source-size-limit")
+        preflight.assert_not_called()
         run_command.assert_not_called()
 
     def test_successful_preflight_permits_only_mocked_external_tool_calls(self) -> None:

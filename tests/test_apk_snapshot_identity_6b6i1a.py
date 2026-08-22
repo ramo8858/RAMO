@@ -927,30 +927,36 @@ class ApkSnapshotIdentity1ATests(unittest.TestCase):
             encoding="utf-8"
         )
 
-    def test_scope_scanner_does_not_call_snapshot_helper(self) -> None:
-        self.assertNotIn("capture_apk_snapshot", self.scanner_source())
+    def test_scope_scanner_calls_approved_snapshot_helper(self) -> None:
+        source = self.scanner_source()
+        self.assertIn("capture_apk_snapshot(", source)
+        self.assertIn("original_apk_path,\n                authoritative_apk,", source)
 
-    def test_scope_preflight_remains_before_workspace_creation(self) -> None:
+    def test_scope_workspace_capture_and_preflight_order_is_production_safe(self) -> None:
         source = self.scanner_source()
         self.assertLess(
-            source.index("preflight = preflight_apk("),
             source.index("with temporary_scan_workspace("),
+            source.index("capture_apk_snapshot(\n                original_apk_path"),
+        )
+        self.assertLess(
+            source.index("capture_apk_snapshot(\n                original_apk_path"),
+            source.index("preflight = preflight_apk("),
         )
 
-    def test_scope_jadx_still_receives_original_apk_path(self) -> None:
+    def test_scope_jadx_receives_authoritative_snapshot_path(self) -> None:
         self.assertIn(
-            'cmd=["jadx", "--deobf", str(apk_path), "-d", str(jadx_dir)]',
+            'cmd=["jadx", "--deobf", str(authoritative_apk), "-d", str(jadx_dir)]',
             self.scanner_source(),
         )
 
-    def test_scope_apktool_still_receives_original_apk_path(self) -> None:
+    def test_scope_apktool_receives_authoritative_snapshot_path(self) -> None:
         self.assertIn(
-            'cmd=["apktool", "d", "-f", str(apk_path), "-o", str(apktool_dir)]',
+            'cmd=["apktool", "d", "-f", str(authoritative_apk), "-o", str(apktool_dir)]',
             self.scanner_source(),
         )
 
     def test_scope_report_path_still_uses_original_apk_path(self) -> None:
-        self.assertIn("apk_path=str(apk_path)", self.scanner_source())
+        self.assertIn("apk_path=str(original_apk_path)", self.scanner_source())
 
     def test_scope_helper_performs_no_zip_preflight(self) -> None:
         helper_source = inspect.getsource(capture_apk_snapshot)
