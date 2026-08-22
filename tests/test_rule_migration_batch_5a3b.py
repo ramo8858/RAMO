@@ -90,7 +90,7 @@ class FinalizerFoundationTests(unittest.TestCase):
         run_migrated_rule_groups(ctx)
         return ctx
 
-    def test_exact_thirty_seven_migrated_contracts_exist_in_registry_order(self) -> None:
+    def test_current_migrated_contracts_exist_in_registry_order(self) -> None:
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(MIGRATED_RULE_IDS))
         self.assertEqual(
             MIGRATED_RULE_IDS,
@@ -132,14 +132,19 @@ class FinalizerFoundationTests(unittest.TestCase):
                 "V6-WEBVIEW-DEBUGGING",
                 "V7-DEBUGGABLE",
                 "V7-TEST-ONLY",
+                "V7-WEAK-OBFUSCATION-HEURISTIC",
+                "V8-ROOT-DETECTION",
+                "V8-ANTI-DEBUG",
+                "V8-INTEGRITY-CHECKS",
+                "V8-EMULATOR-DETECTION",
             ),
         )
 
-    def test_finalization_creates_exactly_thirty_seven_registry_ordered_results(self) -> None:
+    def test_finalization_creates_current_registry_ordered_results(self) -> None:
         ctx = self._complete_no_reference_context()
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 37)
+        self.assertEqual(len(results), 42)
         self.assertEqual(set(result.rule_id for result in results), set(MIGRATED_RULE_IDS))
         other_rule_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(MIGRATED_RULE_IDS)
         self.assertFalse(set(result.rule_id for result in results) & other_rule_ids)

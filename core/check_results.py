@@ -74,19 +74,25 @@ def validate_check_result(result: CheckResult) -> CheckResult:
             raise ValueError("coverage_notes must contain bounded non-empty strings")
     if isinstance(result.finding_count, bool) or not isinstance(result.finding_count, int) or result.finding_count < 0:
         raise ValueError("finding_count must be a non-negative integer")
+    if isinstance(result.note_count, bool) or not isinstance(result.note_count, int) or result.note_count < 0:
+        raise ValueError("note_count must be a non-negative integer")
 
     if result.outcome is CheckOutcome.PASS:
         if not required:
             raise ValueError("PASS requires explicit required_sources")
         if not set(required).issubset(available):
             raise ValueError("PASS requires every required source to be available")
-        if result.finding_count:
-            raise ValueError("PASS cannot be linked to findings")
+        if result.finding_count or result.note_count:
+            raise ValueError("PASS cannot be linked to findings or RuleNotes")
     elif result.outcome in {CheckOutcome.FAIL, CheckOutcome.REVIEW}:
-        if result.finding_count < 1:
-            raise ValueError(f"{result.outcome.value} requires finding linkage")
-    elif result.finding_count:
-        raise ValueError(f"{result.outcome.value} cannot be linked to findings")
+        if result.finding_count + result.note_count < 1:
+            raise ValueError(
+                f"{result.outcome.value} requires finding linkage or RuleNote linkage"
+            )
+    elif result.finding_count or result.note_count:
+        raise ValueError(
+            f"{result.outcome.value} cannot be linked to findings or RuleNotes"
+        )
     return result
 
 

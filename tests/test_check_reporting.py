@@ -74,6 +74,7 @@ class CheckReportingTests(unittest.TestCase):
         encoded = json.dumps(data)
         self.assertEqual(data["check_results"][0]["outcome"], "UNKNOWN")
         self.assertEqual(data["check_results"][0]["required_sources"], ("jadx_source",))
+        self.assertEqual(data["check_results"][0]["note_count"], 0)
         self.assertIn('"check_results"', encoded)
 
     def test_legacy_finding_json_shape_is_unchanged(self) -> None:

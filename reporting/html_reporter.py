@@ -291,6 +291,7 @@ def build_html_report(
                 f"<td>{html_escape(required)}</td>"
                 f"<td>{html_escape(available)}</td>"
                 f"<td>{result.finding_count}</td>"
+                f"<td>{result.note_count}</td>"
                 f"<td>{coverage}</td>"
                 "</tr>"
             )
@@ -301,7 +302,7 @@ def build_html_report(
             "UNKNOWN and ERROR are unresolved decisions, not successful checks.</div></div></div>"
             "<div class='table-wrap'><table class='table'>"
             "<thead><tr><th>Rule</th><th>Outcome</th><th>Confidence</th><th>Reason</th>"
-            "<th>Required</th><th>Available</th><th>Findings</th><th>Coverage notes</th></tr></thead>"
+            "<th>Required</th><th>Available</th><th>Findings</th><th>Notes</th><th>Coverage notes</th></tr></thead>"
             f"<tbody>{''.join(check_rows)}</tbody></table></div></section>"
         )
 

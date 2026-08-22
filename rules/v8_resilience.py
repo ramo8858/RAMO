@@ -16,13 +16,29 @@ from ramo.search.correlation import correlate_group_hits, correlate_group_hits_b
 def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     ctx.emit_category("V8")
 
-    def summarize(rule_id: str, title: str, evidences: Sequence[Evidence]) -> None:
+    def summary_messages(
+        rule_id: str,
+        title: str,
+        evidences: Sequence[Evidence],
+    ) -> tuple[str, str]:
         file_count = len({ev.path for ev in evidences if ev.path})
         sample = "; ".join(
             ctx.public_evidence_text(ev)
             for ev in list(dedupe_evidences(evidences))[:3]
         )
-        ctx.add_note(f"[{rule_id}] {title}: observed {len(evidences)} evidence lines across {file_count} files. Sample: {sample}")
+        structured = (
+            f"[{rule_id}] {title}: observed {len(evidences)} evidence lines "
+            f"across {file_count} files."
+        )
+        return structured, f"{structured} Sample: {sample}"
+
+    def add_structured_summary(
+        rule_id: str,
+        title: str,
+        evidences: Sequence[Evidence],
+    ) -> None:
+        structured, legacy = summary_messages(rule_id, title, evidences)
+        ctx.add_rule_note(rule_id, structured, legacy_message=legacy)
 
     root_groups_text = {
         "root_artifact": compile_any_regex([
@@ -64,7 +80,7 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     )
     root_hits = dedupe_evidences(root_text_hits + root_library_hits + root_native_hits)
     if root_hits:
-        summarize("V8-ROOT-DETECTION", "Root-detection logic observed", root_hits)
+        add_structured_summary("V8-ROOT-DETECTION", "Root-detection logic observed", root_hits)
 
     anti_debug_patterns = compile_any_regex([
         r"\bDebug\.isDebuggerConnected\s*\(",
@@ -75,7 +91,7 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     ], ignore_case=True)
     anti_debug_hits = search_text_files(ctx.code_app_files, regexes=anti_debug_patterns, max_total=60)
     if anti_debug_hits:
-        summarize("V8-ANTI-DEBUG", "Anti-debug logic observed", anti_debug_hits)
+        add_structured_summary("V8-ANTI-DEBUG", "Anti-debug logic observed", anti_debug_hits)
 
     integrity_patterns = compile_any_regex([
         r"getPackageInfo\s*\([^\n]*(?:GET_SIGNING_CERTIFICATES|GET_SIGNATURES)",
@@ -86,7 +102,11 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     ], ignore_case=True)
     integrity_hits = search_text_files(ctx.jvm_app_files, regexes=integrity_patterns, max_total=60)
     if integrity_hits:
-        summarize("V8-INTEGRITY-CHECKS", "Integrity or self-check logic observed", integrity_hits)
+        add_structured_summary(
+            "V8-INTEGRITY-CHECKS",
+            "Integrity or self-check logic observed",
+            integrity_hits,
+        )
 
     emulator_groups = {
         "emu_build_fields": compile_any_regex([
@@ -123,7 +143,11 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     )
     emulator_hits = dedupe_evidences(emulator_text_hits + emulator_native_hits)
     if emulator_hits:
-        summarize("V8-EMULATOR-DETECTION", "Emulator-detection logic observed", emulator_hits)
+        add_structured_summary(
+            "V8-EMULATOR-DETECTION",
+            "Emulator-detection logic observed",
+            emulator_hits,
+        )
 
     safety_net_patterns = compile_any_regex([
         r"SafetyNetClient",
@@ -139,4 +163,9 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     safety_net_hits = search_text_files(ctx.code_app_files, regexes=safety_net_patterns, max_total=30)
     play_integrity_hits = search_text_files(ctx.code_app_files, regexes=play_integrity_patterns, max_total=30)
     if safety_net_hits and not play_integrity_hits:
-        summarize("V8-SAFETYNET-LEGACY", "Legacy SafetyNet references observed without local Play Integrity references", safety_net_hits)
+        _, legacy = summary_messages(
+            "V8-SAFETYNET-LEGACY",
+            "Legacy SafetyNet references observed without local Play Integrity references",
+            safety_net_hits,
+        )
+        ctx.add_note(legacy)

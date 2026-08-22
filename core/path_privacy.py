@@ -385,6 +385,13 @@ def public_report_copy(
     )
     public.warnings = redact_values(report.warnings, external=True)
     public.notes = redact_values(report.notes, external=True)
+    public.rule_notes = [
+        replace(
+            internal_note,
+            message=public_text(internal_note.message, external=True),
+        )
+        for internal_note in report.rule_notes
+    ]
 
     public.check_results = [
         replace(

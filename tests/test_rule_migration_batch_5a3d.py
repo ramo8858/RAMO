@@ -107,7 +107,7 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_exact_thirty_seven_migrated_ids_follow_registry_order(self) -> None:
+    def test_current_migrated_ids_follow_registry_order(self) -> None:
         expected = (
             "V2-WORLD-READABLE-WRITABLE",
             "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE",
@@ -139,6 +139,11 @@ class MigrationSetTests(unittest.TestCase):
             "V6-WEBVIEW-DEBUGGING",
             "V7-DEBUGGABLE",
             "V7-TEST-ONLY",
+            "V7-WEAK-OBFUSCATION-HEURISTIC",
+            "V8-ROOT-DETECTION",
+            "V8-ANTI-DEBUG",
+            "V8-INTEGRITY-CHECKS",
+            "V8-EMULATOR-DETECTION",
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected)
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(expected))
@@ -147,7 +152,7 @@ class MigrationSetTests(unittest.TestCase):
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), expected)
-        self.assertEqual(len(results), 37)
+        self.assertEqual(len(results), 42)
         self.assertFalse(
             set(result.rule_id for result in results)
             & ({entry.rule_id for entry in RULE_REGISTRY} - set(expected))

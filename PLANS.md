@@ -2,11 +2,11 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A.3F2 - Conservative V5 NSC Finding Migration
+## Active plan: Milestone 5A.3F3 - Structured RuleNote Linkage and Five NOTE Rule Decision Migrations
 
 ### Goal
 
-Extend the accepted central finalizer to exactly three conservative V5 Network Security Config Finding rules, preserving the prior thirty-four contracts and yielding exactly thirty-seven registry-ordered migrated results without resolving effective NSC policy.
+Add an explicit structured `RuleNote` linkage model and migrate exactly five existing NOTE rules to registry-aware `CheckResult` contracts, preserving legacy note text and yielding exactly forty-two registry-ordered migrated results. `V8-SAFETYNET-LEGACY` intentionally remains the sole unmigrated NOTE rule.
 
 ### In scope
 
@@ -19,67 +19,69 @@ Extend the accepted central finalizer to exactly three conservative V5 Network S
 - **5A.3E completed at `34113d9`:** migrate six V6 rules; correct Raw SQL group reuse and WebView JavaScript receiver/overconfirmation behavior.
 - **5A.3F-A completed:** accepted read-only final contract audit for the remaining eleven rules.
 - **5A.3F1 completed at `c72aff4`:** migrate V2-ALLOW-BACKUP and V6-CUSTOM-URL-SCHEMES conservatively.
-- **5A.3F2 implemented / pending acceptance:** migrate the three remaining V5 NSC Finding rules conservatively.
+- **5A.3F2 completed at `15be3a8`:** migrate the three remaining V5 NSC Finding rules conservatively.
+- **5A.3F3 implemented / pending acceptance:** add structured RuleNote linkage and migrate V7-WEAK-OBFUSCATION-HEURISTIC, V8-ROOT-DETECTION, V8-ANTI-DEBUG, V8-INTEGRITY-CHECKS, and V8-EMULATOR-DETECTION.
 
 ### Out of scope
 
-- The other 6 registered NOTE rules; no automatic CheckResults for them.
+- `V8-SAFETYNET-LEGACY` detector logic, note wording, absence inference, and CheckResult contract; it remains legacy plain-note-only behavior.
 - Full Manifest-effective, NSC-effective, Native, Flutter, Raw SQL dataflow, or WebView reachability semantics.
 - Manifest defaults and full Network Security Config inheritance/effective-policy resolution remain a later semantic-quality milestone.
-- **5A.3F3 future:** structured RuleNote linkage and five Note rules.
-- **5A.3F4 future:** SafetyNet correction and the final Note rule.
+- **5A.3F4 future:** SafetyNet absence-inference correction and the final NOTE migration.
 - ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
 - Schema-version or exit-code changes, dependencies, real/private APKs, external tool execution, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Baseline `c72aff4` is accepted with 346/346 Kali tests.
-- The finalizer is terminal, validates final same-rule Finding counts, and covers exactly thirty-four migrated rules.
-- The existing Manifest reference field and direct NSC model observations support conditional source contracts without effective-policy inference.
+- Baseline `15be3a8` is accepted with 360/360 Kali tests.
+- The finalizer is terminal, validates final same-rule Finding counts, and covers exactly thirty-seven migrated FINDING rules.
+- Six registry-kind NOTE rules still emit legacy `ReportModel.notes` strings without authoritative structured linkage.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `core/rule_finalization.py` | Add three conditional Manifest/NSC REVIEW contracts and the scoped no-reference contradiction/N/A guard. |
-| Rules | Existing V5 module | Leave detector triggers and Finding content unchanged. |
-| Tests/docs | Focused 5A.3F2 tests, exact-count regression tests, `PLANS.md` | Prove 37/6 boundaries, conditional sources, actual positives, degraded precedence, scoped applicability, terminality, and compatibility. |
+| Models/context | `models.py`, `core/context.py`, `core/check_results.py` | Add frozen bounded RuleNote storage, central legacy-compatible creation, additive note counts, and registry-aware report linkage validation. |
+| Finalization/reporting | `core/rule_finalization.py`, public/report serialization paths | Add five NOTE contracts, final RuleNote consistency checks, and sanitized additive JSON without duplicate human rendering. |
+| Rules | Existing V7/V8 modules | Route exactly five existing positive note emissions through the structured helper without changing detectors, regexes, thresholds, or legacy wording. |
+| Tests/docs | Focused RuleNote and 5A.3F3 suites, regression tests, `PLANS.md` | Prove the model/privacy boundary, exact NOTE linkage, 42/1 migration boundary, actual-rule decisions, SafetyNet exclusion, atomicity, terminality, and compatibility. |
 
 ### Security and privacy assumptions
 
 - APK-derived content remains untrusted and is never executed; this batch uses synthetic Manifest/NSC model fixtures and temporary synthetic source files only.
 - Windows remains the authoring/test host, while Kali remains the sole scanner execution and acceptance environment.
-- Symbolic sources never contain physical paths. Free-form coverage notes are bounded and public copies are path/secret sanitized defensively.
+- RuleNote messages are bounded and public copies pass through the existing PathPrivacy then SensitiveRedactor boundary; RuleNote evidence is intentionally unsupported because these summaries do not provide uniformly accurate structured provenance.
 - No third-party dependency, network access, private data, real APK, external Android tool, or commit is needed.
 
 ### Design decisions
 
 - Finalize only after V2-V8 legacy rule groups have finished appending Findings and notes.
-- Contracts reference the existing registry but cover only the thirty-seven completed 5A.3B/5A.3F2 IDs.
-- Manifest COMPLETE with no NSC reference requires only `("manifest",)`; otherwise the new rules require `("manifest", "network_security_config")` so degraded Manifest state cannot imply no reference.
-- Cleartext and app-wide user-trust zero-hit results remain UNKNOWN; scoped user trust is N/A only when a COMPLETE Manifest proves no NSC reference.
-- Positive Findings take precedence over degraded coverage; all three new outcomes are REVIEW.
-- Available sources include only conditionally required sources with exact COMPLETE state.
-- The finalizer remains terminal, atomic, validates exact migrated IDs and final Finding counts, and preserves registry order.
-- No parser, model, effective NSC resolution, schema, reporter, CLI, Note, or orchestration changes are included.
+- RuleNote creation uses the actual registry and fails closed for unknown or FINDING-kind IDs; no note-prefix parsing is authoritative.
+- A central context helper records one structured RuleNote and the exact existing legacy note once.
+- Contracts cover the prior thirty-seven FINDING rules plus exactly five NOTE rules; `V8-SAFETYNET-LEGACY` is excluded.
+- Positive same-rule RuleNotes produce REVIEW/Medium/note-present even with degraded sources; zero notes never prove defensive absence and follow the requested UNKNOWN/ERROR source precedence.
+- Available sources include only exact required sources with COMPLETE state.
+- Registry-aware validation forbids mixed Finding/RuleNote linkage and checks exact same-rule observation counts atomically.
+- The finalizer remains terminal, atomic, validates both observation kinds according to registry kind, and preserves registry order.
+- Legacy notes remain the sole human-facing NOTE rendering; structured RuleNotes are additive to sanitized public JSON only.
 
 ### Verification
 
-- Focused tests cover all three conditional contracts, source-state precedence, actual positives, zero-hit semantics, scoped contradiction/N/A behavior, terminal finalization, and prior-batch corrections.
+- Focused tests cover RuleNote immutability, bounded validation/storage, legacy compatibility, privacy/redaction, exact registry-kind linkage, source-state precedence, all five actual positive/zero-note contracts, SafetyNet exclusion, and terminal finalization.
 - Required Windows checks use Python 3.14 with isolated bytecode output, focused tests, named regression modules, full discovery, `git diff --check`, and complete diff/status inspection.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- Only thirty-seven Finding rules receive results; reports must not imply NOTE migration or effective NSC-policy coverage.
-- COMPLETE Manifest/NSC parsing does not prove effective cleartext or trust-anchor policy because inheritance and platform defaults remain unresolved.
-- 5A.3F3-5A.3F4 remain future work for the six NOTE rules and deferred semantic corrections.
+- Exactly one NOTE rule remains without a CheckResult; reports must not imply SafetyNet migration or effective absence inference.
+- Regex non-detection remains semantically insufficient to prove a defensive capability is absent.
+- 5A.3F4 remains future work for the SafetyNet correction and final NOTE contract.
 
 ### Done criteria
 
-- Exactly one registry-ordered CheckResult exists for each of the thirty-seven migrated rules and none is auto-generated for the other six NOTE rules.
-- Finalization is terminal and validates final same-rule Finding counts before reporting.
-- All three positive Findings use REVIEW; zero-hit cleartext/app-wide trust stays UNKNOWN; scoped trust is N/A only for proven no-reference applicability.
+- Exactly one registry-ordered CheckResult exists for each of forty-two migrated rules; the sole remainder is NOTE-kind `V8-SAFETYNET-LEGACY`.
+- Finalization is terminal and validates final same-rule Finding or RuleNote counts according to registry kind before reporting.
+- All five positive NOTE observations use REVIEW/Medium with exact note_count; complete zero-note results use UNKNOWN/Medium and degraded coverage follows the required symbolic precedence.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal

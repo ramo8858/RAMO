@@ -29,7 +29,7 @@ except ImportError:  # Backward compatibility with pre-phase-1 constants.py.
 
     def standards_for_rule(rule_id: str, fallback_category: str = "") -> dict[str, object]:
         return {"standard_category": fallback_category, "standards": {}}
-from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel, SourceState
+from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel, RuleNote, SourceState
 from ramo.output import Output
 from ramo.search.filters import (
     dedupe_evidences,
@@ -42,6 +42,10 @@ from ramo.search.filters import (
 from ramo.core.decision import RULE_DECISION_PROFILES, evaluate_rule_decision
 from ramo.core.check_results import ordered_check_results, validate_check_result
 from ramo.core.source_health import SourceHealthTracker, ordered_source_results
+from ramo.rules.registry import LegacyOutputType, RULES_BY_ID
+
+
+_MAX_RULE_NOTES_PER_REPORT = 200
 
 
 def _normalise_standards(value: object) -> dict[str, list[str]]:
@@ -182,21 +186,63 @@ class AnalysisContext:
         self.out.line(f"[*] {message}")
         self.out.c(COLOR_RESET)
 
+    def add_rule_note(
+        self,
+        rule_id: str,
+        message: str,
+        *,
+        legacy_message: str | None = None,
+    ) -> RuleNote:
+        """Record one structured NOTE observation and its legacy rendering."""
+        note = RuleNote(rule_id=rule_id, message=message)
+        existing = next((item for item in self.report.rule_notes if item == note), None)
+        if existing is None:
+            if len(self.report.rule_notes) >= _MAX_RULE_NOTES_PER_REPORT:
+                raise ValueError("structured RuleNote storage exceeds the bounded report count")
+            self.report.rule_notes.append(note)
+        else:
+            note = existing
+        self.add_note(message if legacy_message is None else legacy_message)
+        return note
+
+    def validate_check_result_linkage(self, result: CheckResult) -> CheckResult:
+        """Validate exact same-rule observations using the registered output kind."""
+        validated = validate_check_result(result)
+        identity = RULES_BY_ID[validated.rule_id]
+        actual_finding_count = sum(
+            1 for finding in self.report.findings if finding.rule_id == validated.rule_id
+        )
+        actual_note_count = sum(
+            1 for note in self.report.rule_notes if note.rule_id == validated.rule_id
+        )
+        if identity.legacy_output_type is LegacyOutputType.FINDING:
+            if validated.note_count or actual_note_count:
+                raise ValueError(
+                    f"FINDING registry rule {validated.rule_id} cannot link RuleNotes"
+                )
+            if validated.finding_count != actual_finding_count:
+                raise ValueError(
+                    f"CheckResult finding_count mismatch for rule {validated.rule_id}: "
+                    f"declared={validated.finding_count}, actual={actual_finding_count}"
+                )
+        else:
+            if validated.finding_count or actual_finding_count:
+                raise ValueError(
+                    f"NOTE registry rule {validated.rule_id} cannot link Findings"
+                )
+            if validated.note_count != actual_note_count:
+                raise ValueError(
+                    f"CheckResult note_count mismatch for rule {validated.rule_id}: "
+                    f"declared={validated.note_count}, actual={actual_note_count}"
+                )
+        return validated
+
     def record_check_result(self, result: CheckResult) -> CheckResult:
         """Validate and record exactly one decision per registered rule."""
         validated = validate_check_result(result)
         if any(existing.rule_id == validated.rule_id for existing in self.report.check_results):
             raise ValueError(f"duplicate CheckResult for rule {validated.rule_id}")
-        actual_finding_count = sum(
-            1
-            for finding in self.report.findings
-            if finding.rule_id == validated.rule_id
-        )
-        if validated.finding_count != actual_finding_count:
-            raise ValueError(
-                f"CheckResult finding_count mismatch for rule {validated.rule_id}: "
-                f"declared={validated.finding_count}, actual={actual_finding_count}"
-            )
+        self.validate_check_result_linkage(validated)
         self.report.check_results.append(validated)
         self.report.check_results[:] = ordered_check_results(self.report.check_results)
         return validated
@@ -227,7 +273,7 @@ class AnalysisContext:
             self.out.line(
                 f"    {result.rule_id}: {result.outcome.value} | Confidence: {result.confidence} | "
                 f"Reason: {result.reason_code} | Required: {required} | Available: {available} | "
-                f"Findings: {result.finding_count}"
+                f"Findings: {result.finding_count} | Notes: {result.note_count}"
             )
             for note in result.coverage_notes:
                 self.out.line(f"      Coverage: {note}")

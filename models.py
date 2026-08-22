@@ -65,6 +65,34 @@ class Finding:
         return len({ev.path for ev in self.evidences if ev.path})
 
 
+_MAX_RULE_NOTE_MESSAGE_LENGTH = 2000
+
+
+@dataclass(frozen=True)
+class RuleNote:
+    """Bounded structured linkage for one registry-kind NOTE observation."""
+
+    rule_id: str
+    message: str
+
+    def __post_init__(self) -> None:
+        from ramo.rules.registry import LegacyOutputType, RULES_BY_ID
+
+        identity = RULES_BY_ID.get(self.rule_id) if isinstance(self.rule_id, str) else None
+        if identity is None:
+            raise ValueError("RuleNote rule_id must be a registered rule identifier")
+        if identity.legacy_output_type is not LegacyOutputType.NOTE:
+            raise ValueError("RuleNote rule_id must identify a registry-kind NOTE rule")
+        if (
+            not isinstance(self.message, str)
+            or not self.message
+            or self.message != self.message.strip()
+            or len(self.message) > _MAX_RULE_NOTE_MESSAGE_LENGTH
+            or any(character in self.message for character in ("\x00", "\r", "\n"))
+        ):
+            raise ValueError("RuleNote message must be a bounded normalized non-empty line")
+
+
 class CheckOutcome(str, Enum):
     """Canonical outcome of one security-rule check."""
 
@@ -88,6 +116,7 @@ class CheckResult:
     available_sources: tuple[str, ...] = ()
     coverage_notes: tuple[str, ...] = ()
     finding_count: int = 0
+    note_count: int = 0
 
 
 class SourceState(str, Enum):
@@ -247,6 +276,7 @@ class ReportModel:
     findings: list[Finding] = field(default_factory=list)
     check_results: list[CheckResult] = field(default_factory=list)
     source_results: list[SourceResult] = field(default_factory=list)
+    rule_notes: list[RuleNote] = field(default_factory=list)
 
 
 @dataclass

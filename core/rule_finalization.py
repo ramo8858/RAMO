@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B/5A.3F2 batches."""
+"""Central, terminal CheckResult finalization through the 5A.3F3 batch."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ramo.constants import CONFIDENCE_ORDER
-from ramo.core.check_results import ordered_check_results, validate_check_result
+from ramo.core.check_results import ordered_check_results
 from ramo.core.context import AnalysisContext
-from ramo.models import CheckOutcome, CheckResult, Finding, SourceState
+from ramo.models import CheckOutcome, CheckResult, Finding, RuleNote, SourceState
 from ramo.rules.registry import RULE_ORDER
 
 
@@ -283,6 +283,41 @@ _CONTRACTS = (
         applicability="manifest-config",
         no_finding_policy="explicit-false-only",
     ),
+    RuleResultContract(
+        rule_id="V7-WEAK-OBFUSCATION-HEURISTIC",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-heuristic",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V8-ROOT-DETECTION",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree", "native_strings"),
+        applicability="developer-owned-code-and-native-string-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V8-ANTI-DEBUG",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V8-INTEGRITY-CHECKS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V8-EMULATOR-DETECTION",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree", "native_strings"),
+        applicability="developer-owned-code-and-native-string-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
 )
 
 CONTRACTS_BY_RULE_ID = {contract.rule_id: contract for contract in _CONTRACTS}
@@ -291,6 +326,10 @@ MIGRATED_RULE_IDS = tuple(sorted(CONTRACTS_BY_RULE_ID, key=RULE_ORDER.__getitem_
 
 def _findings_for(ctx: AnalysisContext, rule_id: str) -> list[Finding]:
     return [finding for finding in ctx.report.findings if finding.rule_id == rule_id]
+
+
+def _rule_notes_for(ctx: AnalysisContext, rule_id: str) -> list[RuleNote]:
+    return [note for note in ctx.report.rule_notes if note.rule_id == rule_id]
 
 
 def _strongest_confidence(findings: list[Finding]) -> str:
@@ -372,7 +411,12 @@ def _source_outcome(
     )
 
 
-def _with_rule_id(result: CheckResult, rule_id: str, finding_count: int = 0) -> CheckResult:
+def _with_rule_id(
+    result: CheckResult,
+    rule_id: str,
+    finding_count: int = 0,
+    note_count: int = 0,
+) -> CheckResult:
     return CheckResult(
         rule_id=rule_id,
         outcome=result.outcome,
@@ -382,6 +426,7 @@ def _with_rule_id(result: CheckResult, rule_id: str, finding_count: int = 0) -> 
         available_sources=result.available_sources,
         coverage_notes=result.coverage_notes,
         finding_count=finding_count,
+        note_count=note_count,
     )
 
 
@@ -405,6 +450,23 @@ def _positive_result(
         available_sources=_available_sources(ctx, effective_sources),
         coverage_notes=_coverage_notes(ctx, effective_sources),
         finding_count=len(findings),
+    )
+
+
+def _positive_note_result(
+    ctx: AnalysisContext,
+    contract: RuleResultContract,
+    notes: list[RuleNote],
+) -> CheckResult:
+    return CheckResult(
+        rule_id=contract.rule_id,
+        outcome=CheckOutcome.REVIEW,
+        confidence="Medium",
+        reason_code="note-present",
+        required_sources=contract.required_sources,
+        available_sources=_available_sources(ctx, contract.required_sources),
+        coverage_notes=_coverage_notes(ctx, contract.required_sources),
+        note_count=len(notes),
     )
 
 
@@ -434,6 +496,21 @@ def _finalize_unknown_only_rule(ctx: AnalysisContext, contract: RuleResultContra
             )
             return _positive_result(ctx, contract, findings, outcome=outcome)
         return _positive_result(ctx, contract, findings)
+    result = _source_outcome(
+        ctx,
+        contract.required_sources,
+        complete_outcome=CheckOutcome.UNKNOWN,
+        complete_reason="semantic-negative-not-provable",
+        complete_confidence="Medium",
+    )
+    return _with_rule_id(result, contract.rule_id)
+
+
+def _finalize_note_rule(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
+    """Finalize a NOTE observation without treating regex non-detection as safe."""
+    notes = _rule_notes_for(ctx, contract.rule_id)
+    if notes:
+        return _positive_note_result(ctx, contract, notes)
     result = _source_outcome(
         ctx,
         contract.required_sources,
@@ -667,26 +744,25 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V7-TEST-ONLY": lambda ctx, contract: _finalize_manifest_boolean(
         ctx, contract, ctx.report.manifest.test_only,
     ),
+    "V7-WEAK-OBFUSCATION-HEURISTIC": _finalize_note_rule,
+    "V8-ROOT-DETECTION": _finalize_note_rule,
+    "V8-ANTI-DEBUG": _finalize_note_rule,
+    "V8-INTEGRITY-CHECKS": _finalize_note_rule,
+    "V8-EMULATOR-DETECTION": _finalize_note_rule,
 }
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B/5A.3F2 result population against Findings."""
+    """Validate terminal results against registry-kind structured observations."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3F2 contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3F3 contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")
     for result in ctx.report.check_results:
-        validate_check_result(result)
-        actual_count = len(_findings_for(ctx, result.rule_id))
-        if result.finding_count != actual_count:
-            raise ValueError(
-                f"final CheckResult finding_count mismatch for {result.rule_id}: "
-                f"declared={result.finding_count}, actual={actual_count}"
-            )
+        ctx.validate_check_result_linkage(result)
 
 
 def finalize_migrated_rule_results(ctx: AnalysisContext) -> tuple[CheckResult, ...]:
@@ -700,13 +776,7 @@ def finalize_migrated_rule_results(ctx: AnalysisContext) -> tuple[CheckResult, .
         for rule_id in MIGRATED_RULE_IDS
     ]
     for result in planned:
-        validate_check_result(result)
-        actual_count = len(_findings_for(ctx, result.rule_id))
-        if result.finding_count != actual_count:
-            raise ValueError(
-                f"planned CheckResult finding_count mismatch for {result.rule_id}: "
-                f"declared={result.finding_count}, actual={actual_count}"
-            )
+        ctx.validate_check_result_linkage(result)
 
     previous_results = list(ctx.report.check_results)
     try:

@@ -52,4 +52,13 @@ def run_v7_code_quality_rules(ctx: AnalysisContext) -> None:
             f"short_name_ratio={obf.short_name_ratio:.2f}, median_length={obf.median_length:.2f}, "
             f"average_length={obf.average_length:.2f}, examples={','.join(obf.examples) or '<none>'}, path={obf_path}"
         )
-        ctx.add_note(summary)
+        structured_summary = (
+            f"[V7-WEAK-OBFUSCATION-HEURISTIC] Heuristic hardening note: class_count={obf.class_count}, "
+            f"short_name_ratio={obf.short_name_ratio:.2f}, median_length={obf.median_length:.2f}, "
+            f"average_length={obf.average_length:.2f}, examples={','.join(obf.examples) or '<none>'}"
+        )
+        ctx.add_rule_note(
+            "V7-WEAK-OBFUSCATION-HEURISTIC",
+            structured_summary,
+            legacy_message=summary,
+        )

@@ -121,7 +121,7 @@ def finding(rule_id: str, *, status: str = "Risky", confidence: str = "Medium") 
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_exact_thirty_seven_migrated_ids_use_global_registry_order(self) -> None:
+    def test_current_migrated_ids_use_global_registry_order(self) -> None:
         expected = NEW_RULE_IDS[:5] + ("V2-ALLOW-BACKUP",) + NEW_RULE_IDS[5:] + (
             "V4-THIRD-PARTY-COOKIES",
             "V4-SENSITIVE-COOKIE-MANAGEMENT",
@@ -147,6 +147,11 @@ class MigrationSetTests(unittest.TestCase):
             "V6-WEBVIEW-DEBUGGING",
             "V7-DEBUGGABLE",
             "V7-TEST-ONLY",
+            "V7-WEAK-OBFUSCATION-HEURISTIC",
+            "V8-ROOT-DETECTION",
+            "V8-ANTI-DEBUG",
+            "V8-INTEGRITY-CHECKS",
+            "V8-EMULATOR-DETECTION",
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected)
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(expected))
@@ -162,7 +167,7 @@ class MigrationSetTests(unittest.TestCase):
         results = finalize_migrated_rule_results(ctx)
 
         self.assertEqual(tuple(result.rule_id for result in results), expected)
-        self.assertEqual(len(results), 37)
+        self.assertEqual(len(results), 42)
         other_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(expected)
         self.assertFalse(set(result.rule_id for result in results) & other_ids)
 
