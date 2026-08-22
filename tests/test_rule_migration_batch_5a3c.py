@@ -152,6 +152,7 @@ class MigrationSetTests(unittest.TestCase):
             "V8-ANTI-DEBUG",
             "V8-INTEGRITY-CHECKS",
             "V8-EMULATOR-DETECTION",
+            "V8-SAFETYNET-LEGACY",
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected)
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(expected))
@@ -167,7 +168,7 @@ class MigrationSetTests(unittest.TestCase):
         results = finalize_migrated_rule_results(ctx)
 
         self.assertEqual(tuple(result.rule_id for result in results), expected)
-        self.assertEqual(len(results), 42)
+        self.assertEqual(len(results), 43)
         other_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(expected)
         self.assertFalse(set(result.rule_id for result in results) & other_ids)
 

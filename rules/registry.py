@@ -75,7 +75,7 @@ RULE_REGISTRY: tuple[RuleIdentity, ...] = (
     _note("V8-ANTI-DEBUG", "Anti-debug logic observed", "V8"),
     _note("V8-INTEGRITY-CHECKS", "Integrity or self-check logic observed", "V8"),
     _note("V8-EMULATOR-DETECTION", "Emulator-detection logic observed", "V8"),
-    _note("V8-SAFETYNET-LEGACY", "Legacy SafetyNet references observed without local Play Integrity references", "V8"),
+    _note("V8-SAFETYNET-LEGACY", "Legacy SafetyNet references observed", "V8"),
 )
 
 RULES_BY_ID: dict[str, RuleIdentity] = {entry.rule_id: entry for entry in RULE_REGISTRY}

@@ -51,9 +51,7 @@ EXPECTED_SOURCES = {
     "V6-WEBVIEW-DEBUGGING": ("jadx_source",),
 }
 
-UNMIGRATED_RULE_IDS = (
-    "V8-SAFETYNET-LEGACY",
-)
+UNMIGRATED_RULE_IDS: tuple[str, ...] = ()
 
 
 def make_context(
@@ -132,13 +130,13 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetAndSourceTests(unittest.TestCase):
-    def test_current_migrated_ids_and_one_unmigrated_id(self) -> None:
+    def test_current_migrated_ids_and_no_unmigrated_ids(self) -> None:
         registry_ids = tuple(entry.rule_id for entry in RULE_REGISTRY)
         expected_migrated = tuple(
             rule_id for rule_id in registry_ids if rule_id not in UNMIGRATED_RULE_IDS
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected_migrated)
-        self.assertEqual(len(MIGRATED_RULE_IDS), 42)
+        self.assertEqual(len(MIGRATED_RULE_IDS), 43)
         self.assertEqual(
             tuple(rule_id for rule_id in registry_ids if rule_id not in MIGRATED_RULE_IDS),
             UNMIGRATED_RULE_IDS,
@@ -149,7 +147,7 @@ class MigrationSetAndSourceTests(unittest.TestCase):
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 42)
+        self.assertEqual(len(results), 43)
         self.assertFalse({result.rule_id for result in results} & set(UNMIGRATED_RULE_IDS))
 
     def test_finalization_is_terminal_atomic_and_detects_late_findings(self) -> None:

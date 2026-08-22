@@ -23,7 +23,7 @@ from ramo.models import (
     SourceState,
 )
 from ramo.output import Output
-from ramo.rules.registry import LegacyOutputType, RULE_REGISTRY, RULES_BY_ID
+from ramo.rules.registry import RULE_REGISTRY
 from ramo.rules.v7_code_quality import run_v7_code_quality_rules
 from ramo.rules.v8_resilience import run_v8_resilience_rules
 
@@ -113,20 +113,13 @@ def run_v8(ctx: AnalysisContext) -> None:
 
 
 class MigrationBoundaryAndFinalizationTests(unittest.TestCase):
-    def test_exact_forty_two_migrated_and_only_safetynet_remains_note_kind(self) -> None:
+    def test_all_forty_three_rules_are_migrated_in_registry_order(self) -> None:
         registry_ids = tuple(entry.rule_id for entry in RULE_REGISTRY)
         self.assertEqual(len(registry_ids), 43)
-        self.assertEqual(len(MIGRATED_RULE_IDS), 42)
-        self.assertEqual(
-            MIGRATED_RULE_IDS,
-            tuple(rule_id for rule_id in registry_ids if rule_id != "V8-SAFETYNET-LEGACY"),
-        )
+        self.assertEqual(len(MIGRATED_RULE_IDS), 43)
+        self.assertEqual(MIGRATED_RULE_IDS, registry_ids)
         remaining = tuple(rule_id for rule_id in registry_ids if rule_id not in MIGRATED_RULE_IDS)
-        self.assertEqual(remaining, ("V8-SAFETYNET-LEGACY",))
-        self.assertIs(
-            RULES_BY_ID[remaining[0]].legacy_output_type,
-            LegacyOutputType.NOTE,
-        )
+        self.assertEqual(remaining, ())
 
     def test_five_contracts_have_exact_sources_and_review_outcomes(self) -> None:
         self.assertEqual(
@@ -313,7 +306,7 @@ class ActualFiveRuleTests(unittest.TestCase):
 
 
 class SafetyNetRegressionTests(unittest.TestCase):
-    def test_safetynet_remains_legacy_plain_note_only_without_check_result(self) -> None:
+    def test_safetynet_now_uses_structured_note_and_check_result(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "LegacyAttestation.java"
             source.write_text(
@@ -325,9 +318,17 @@ class SafetyNetRegressionTests(unittest.TestCase):
             run_v8(ctx)
         legacy = [note for note in ctx.report.notes if note.startswith("[V8-SAFETYNET-LEGACY]")]
         self.assertEqual(len(legacy), 1)
-        self.assertFalse(any(note.rule_id == "V8-SAFETYNET-LEGACY" for note in ctx.report.rule_notes))
+        structured = [
+            note for note in ctx.report.rule_notes
+            if note.rule_id == "V8-SAFETYNET-LEGACY"
+        ]
+        self.assertEqual(len(structured), 1)
         finalize_migrated_rule_results(ctx)
-        self.assertNotIn("V8-SAFETYNET-LEGACY", {result.rule_id for result in ctx.report.check_results})
+        result = result_for(ctx, "V8-SAFETYNET-LEGACY")
+        self.assertEqual(
+            (result.outcome, result.confidence, result.note_count, result.finding_count),
+            (CheckOutcome.REVIEW, "Medium", 1, 0),
+        )
 
 
 if __name__ == "__main__":

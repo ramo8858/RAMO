@@ -38,9 +38,7 @@ NEW_RULE_IDS = (
     "V6-CUSTOM-URL-SCHEMES",
 )
 
-UNMIGRATED_RULE_IDS = (
-    "V8-SAFETYNET-LEGACY",
-)
+UNMIGRATED_RULE_IDS: tuple[str, ...] = ()
 
 
 def make_context(*, manifest: ManifestModel | None = None) -> AnalysisContext:
@@ -111,7 +109,7 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_current_migrated_and_exact_one_remaining_in_registry_order(
+    def test_current_migrated_and_none_remaining_in_registry_order(
         self,
     ) -> None:
         registry_ids = tuple(entry.rule_id for entry in RULE_REGISTRY)
@@ -119,7 +117,7 @@ class MigrationSetTests(unittest.TestCase):
             rule_id for rule_id in registry_ids if rule_id not in UNMIGRATED_RULE_IDS
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected_migrated)
-        self.assertEqual(len(MIGRATED_RULE_IDS), 42)
+        self.assertEqual(len(MIGRATED_RULE_IDS), 43)
         self.assertEqual(
             tuple(
                 rule_id
@@ -128,13 +126,13 @@ class MigrationSetTests(unittest.TestCase):
             ),
             UNMIGRATED_RULE_IDS,
         )
-        self.assertEqual(len(UNMIGRATED_RULE_IDS), 1)
+        self.assertEqual(len(UNMIGRATED_RULE_IDS), 0)
 
         ctx = make_context()
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 42)
+        self.assertEqual(len(results), 43)
 
     def test_finalization_is_terminal_atomic_and_detects_late_findings(self) -> None:
         atomic_ctx = make_context()

@@ -29,7 +29,7 @@ from ramo.rules.detectors_platform import (
     find_raw_sql_concat_hits,
     find_webview_js_interface_hits,
 )
-from ramo.rules.registry import LegacyOutputType, RULE_REGISTRY
+from ramo.rules.registry import RULE_REGISTRY
 from ramo.rules.v5_network import run_v5_network_rules
 
 
@@ -39,9 +39,7 @@ NEW_RULE_IDS = (
     "V5-USER-ADDED-TRUST-ANCHORS-SCOPED",
 )
 
-UNMIGRATED_RULE_IDS = (
-    "V8-SAFETYNET-LEGACY",
-)
+UNMIGRATED_RULE_IDS: tuple[str, ...] = ()
 
 
 def make_context(
@@ -118,7 +116,7 @@ def synthetic_finding(rule_id: str) -> Finding:
 
 
 class MigrationSetTests(unittest.TestCase):
-    def test_current_migrated_and_exact_one_note_rule_remaining(
+    def test_current_migrated_and_no_rules_remaining(
         self,
     ) -> None:
         registry_ids = tuple(entry.rule_id for entry in RULE_REGISTRY)
@@ -126,21 +124,18 @@ class MigrationSetTests(unittest.TestCase):
             rule_id for rule_id in registry_ids if rule_id not in UNMIGRATED_RULE_IDS
         )
         self.assertEqual(MIGRATED_RULE_IDS, expected_migrated)
-        self.assertEqual(len(MIGRATED_RULE_IDS), 42)
+        self.assertEqual(len(MIGRATED_RULE_IDS), 43)
         remaining = tuple(
             entry for entry in RULE_REGISTRY if entry.rule_id not in MIGRATED_RULE_IDS
         )
         self.assertEqual(tuple(entry.rule_id for entry in remaining), UNMIGRATED_RULE_IDS)
-        self.assertEqual(len(remaining), 1)
-        self.assertTrue(
-            all(entry.legacy_output_type is LegacyOutputType.NOTE for entry in remaining)
-        )
+        self.assertEqual(len(remaining), 0)
 
         ctx = make_context()
         record_complete_sources(ctx)
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 42)
+        self.assertEqual(len(results), 43)
 
     def test_finalization_is_terminal_atomic_and_detects_late_findings(self) -> None:
         atomic_ctx = make_context()

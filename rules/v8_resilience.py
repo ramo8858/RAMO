@@ -162,10 +162,12 @@ def run_v8_resilience_rules(ctx: AnalysisContext) -> None:
     ], ignore_case=True)
     safety_net_hits = search_text_files(ctx.code_app_files, regexes=safety_net_patterns, max_total=30)
     play_integrity_hits = search_text_files(ctx.code_app_files, regexes=play_integrity_patterns, max_total=30)
-    if safety_net_hits and not play_integrity_hits:
-        _, legacy = summary_messages(
+    if safety_net_hits:
+        title = "Legacy SafetyNet references observed"
+        if play_integrity_hits:
+            title += "; Play Integrity references also observed"
+        add_structured_summary(
             "V8-SAFETYNET-LEGACY",
-            "Legacy SafetyNet references observed without local Play Integrity references",
+            title,
             safety_net_hits,
         )
-        ctx.add_note(legacy)

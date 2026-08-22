@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization through the 5A.3F3 batch."""
+"""Central, terminal CheckResult finalization through the 5A.3F4 batch."""
 
 from __future__ import annotations
 
@@ -316,6 +316,13 @@ _CONTRACTS = (
         positive_outcome=CheckOutcome.REVIEW,
         required_sources=("jadx_source", "apktool_tree", "native_strings"),
         applicability="developer-owned-code-and-native-string-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V8-SAFETYNET-LEGACY",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
         no_finding_policy="semantic-negative-not-provable",
     ),
 )
@@ -749,6 +756,7 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V8-ANTI-DEBUG": _finalize_note_rule,
     "V8-INTEGRITY-CHECKS": _finalize_note_rule,
     "V8-EMULATOR-DETECTION": _finalize_note_rule,
+    "V8-SAFETYNET-LEGACY": _finalize_note_rule,
 }
 
 
@@ -757,7 +765,7 @@ def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3F3 contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3F4 contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")

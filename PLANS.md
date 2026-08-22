@@ -2,11 +2,11 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A.3F3 - Structured RuleNote Linkage and Five NOTE Rule Decision Migrations
+## Active plan: Milestone 5A.3F4 - SafetyNet Absence-Inference Correction and Final NOTE Migration
 
 ### Goal
 
-Add an explicit structured `RuleNote` linkage model and migrate exactly five existing NOTE rules to registry-aware `CheckResult` contracts, preserving legacy note text and yielding exactly forty-two registry-ordered migrated results. `V8-SAFETYNET-LEGACY` intentionally remains the sole unmigrated NOTE rule.
+Correct the SafetyNet absence-as-proof defect and migrate `V8-SAFETYNET-LEGACY` through the accepted structured `RuleNote` architecture, yielding exactly one registry-ordered `CheckResult` for all forty-three registered rules without claiming Play Integrity absence or migration completeness from regex non-detection.
 
 ### In scope
 
@@ -20,37 +20,36 @@ Add an explicit structured `RuleNote` linkage model and migrate exactly five exi
 - **5A.3F-A completed:** accepted read-only final contract audit for the remaining eleven rules.
 - **5A.3F1 completed at `c72aff4`:** migrate V2-ALLOW-BACKUP and V6-CUSTOM-URL-SCHEMES conservatively.
 - **5A.3F2 completed at `15be3a8`:** migrate the three remaining V5 NSC Finding rules conservatively.
-- **5A.3F3 implemented / pending acceptance:** add structured RuleNote linkage and migrate V7-WEAK-OBFUSCATION-HEURISTIC, V8-ROOT-DETECTION, V8-ANTI-DEBUG, V8-INTEGRITY-CHECKS, and V8-EMULATOR-DETECTION.
+- **5A.3F3 completed at `80ba849`:** add structured RuleNote linkage and migrate V7-WEAK-OBFUSCATION-HEURISTIC, V8-ROOT-DETECTION, V8-ANTI-DEBUG, V8-INTEGRITY-CHECKS, and V8-EMULATOR-DETECTION.
+- **5A.3F4 implemented / pending acceptance:** correct SafetyNet absence inference and migrate the final NOTE rule.
 
 ### Out of scope
 
-- `V8-SAFETYNET-LEGACY` detector logic, note wording, absence inference, and CheckResult contract; it remains legacy plain-note-only behavior.
+- Any SafetyNet or Play Integrity detector-pattern expansion, dependency analysis, callgraph analysis, reachability, API ownership, version resolution, or migration-completeness inference.
 - Full Manifest-effective, NSC-effective, Native, Flutter, Raw SQL dataflow, or WebView reachability semantics.
 - Manifest defaults and full Network Security Config inheritance/effective-policy resolution remain a later semantic-quality milestone.
-- **5A.3F4 future:** SafetyNet absence-inference correction and the final NOTE migration.
 - ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
 - Schema-version or exit-code changes, dependencies, real/private APKs, external tool execution, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Baseline `15be3a8` is accepted with 360/360 Kali tests.
-- The finalizer is terminal, validates final same-rule Finding counts, and covers exactly thirty-seven migrated FINDING rules.
-- Six registry-kind NOTE rules still emit legacy `ReportModel.notes` strings without authoritative structured linkage.
+- Baseline `80ba849` is accepted with 384/384 Kali tests.
+- The finalizer is terminal, registry-aware, and covers thirty-seven FINDING plus five NOTE rules.
+- `V8-SAFETYNET-LEGACY` is the sole remaining rule and incorrectly gates its legacy observation on Play Integrity regex non-detection.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Models/context | `models.py`, `core/context.py`, `core/check_results.py` | Add frozen bounded RuleNote storage, central legacy-compatible creation, additive note counts, and registry-aware report linkage validation. |
-| Finalization/reporting | `core/rule_finalization.py`, public/report serialization paths | Add five NOTE contracts, final RuleNote consistency checks, and sanitized additive JSON without duplicate human rendering. |
-| Rules | Existing V7/V8 modules | Route exactly five existing positive note emissions through the structured helper without changing detectors, regexes, thresholds, or legacy wording. |
-| Tests/docs | Focused RuleNote and 5A.3F3 suites, regression tests, `PLANS.md` | Prove the model/privacy boundary, exact NOTE linkage, 42/1 migration boundary, actual-rule decisions, SafetyNet exclusion, atomicity, terminality, and compatibility. |
+| Rule/registry | `rules/v8_resilience.py`, `rules/registry.py` | Emit SafetyNet whenever its existing patterns hit, treat Play Integrity hits only as positive co-presence context, and remove the invalid absence claim from metadata and legacy output. |
+| Finalization | `core/rule_finalization.py` | Add the final NOTE contract with exact JADX/Apktool source semantics, producing 43/43 registry-ordered results. |
+| Tests/docs | Focused 5A.3F4 tests, boundary-only regression updates, `PLANS.md` | Prove detector semantics, positive/zero/degraded decisions, privacy, atomicity, terminality, 43/43 coverage, and preservation of all prior contracts. |
 
 ### Security and privacy assumptions
 
 - APK-derived content remains untrusted and is never executed; this batch uses synthetic Manifest/NSC model fixtures and temporary synthetic source files only.
 - Windows remains the authoring/test host, while Kali remains the sole scanner execution and acceptance environment.
-- RuleNote messages are bounded and public copies pass through the existing PathPrivacy then SensitiveRedactor boundary; RuleNote evidence is intentionally unsupported because these summaries do not provide uniformly accurate structured provenance.
+- The accepted RuleNote schema and PathPrivacy-to-SensitiveRedactor boundary remain unchanged; SafetyNet summaries contain only bounded positive observations and no structured evidence.
 - No third-party dependency, network access, private data, real APK, external Android tool, or commit is needed.
 
 ### Design decisions
@@ -58,7 +57,7 @@ Add an explicit structured `RuleNote` linkage model and migrate exactly five exi
 - Finalize only after V2-V8 legacy rule groups have finished appending Findings and notes.
 - RuleNote creation uses the actual registry and fails closed for unknown or FINDING-kind IDs; no note-prefix parsing is authoritative.
 - A central context helper records one structured RuleNote and the exact existing legacy note once.
-- Contracts cover the prior thirty-seven FINDING rules plus exactly five NOTE rules; `V8-SAFETYNET-LEGACY` is excluded.
+- Contracts cover all forty-three registry identities after adding only `V8-SAFETYNET-LEGACY`.
 - Positive same-rule RuleNotes produce REVIEW/Medium/note-present even with degraded sources; zero notes never prove defensive absence and follow the requested UNKNOWN/ERROR source precedence.
 - Available sources include only exact required sources with COMPLETE state.
 - Registry-aware validation forbids mixed Finding/RuleNote linkage and checks exact same-rule observation counts atomically.
@@ -73,15 +72,15 @@ Add an explicit structured `RuleNote` linkage model and migrate exactly five exi
 
 ### Risks and rollback
 
-- Exactly one NOTE rule remains without a CheckResult; reports must not imply SafetyNet migration or effective absence inference.
-- Regex non-detection remains semantically insufficient to prove a defensive capability is absent.
-- 5A.3F4 remains future work for the SafetyNet correction and final NOTE contract.
+- A SafetyNet regex hit proves only that legacy SafetyNet text was observed; Play Integrity co-presence does not establish effective migration.
+- Regex non-detection remains semantically insufficient to prove either API family absent from complete application semantics.
+- Manifest effective semantics, NSC effective policy, Native/Flutter structured analysis, and stronger negative proofs remain deferred.
 
 ### Done criteria
 
-- Exactly one registry-ordered CheckResult exists for each of forty-two migrated rules; the sole remainder is NOTE-kind `V8-SAFETYNET-LEGACY`.
+- Exactly one registry-ordered CheckResult exists for each of all forty-three registered rules; no unmigrated IDs remain.
 - Finalization is terminal and validates final same-rule Finding or RuleNote counts according to registry kind before reporting.
-- All five positive NOTE observations use REVIEW/Medium with exact note_count; complete zero-note results use UNKNOWN/Medium and degraded coverage follows the required symbolic precedence.
+- SafetyNet positives use REVIEW/Medium with exact note_count; complete zero-note results use UNKNOWN/Medium and degraded coverage follows the accepted symbolic precedence.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal

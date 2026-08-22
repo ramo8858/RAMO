@@ -137,6 +137,7 @@ class FinalizerFoundationTests(unittest.TestCase):
                 "V8-ANTI-DEBUG",
                 "V8-INTEGRITY-CHECKS",
                 "V8-EMULATOR-DETECTION",
+                "V8-SAFETYNET-LEGACY",
             ),
         )
 
@@ -144,7 +145,7 @@ class FinalizerFoundationTests(unittest.TestCase):
         ctx = self._complete_no_reference_context()
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 42)
+        self.assertEqual(len(results), 43)
         self.assertEqual(set(result.rule_id for result in results), set(MIGRATED_RULE_IDS))
         other_rule_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(MIGRATED_RULE_IDS)
         self.assertFalse(set(result.rule_id for result in results) & other_rule_ids)
