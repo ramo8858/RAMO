@@ -97,6 +97,14 @@ class ElfEndianness(str, Enum):
     BIG = "big"
 
 
+class ElfSymbolStatus(str, Enum):
+    """Internal availability of the bounded dynamic-symbol subfeature."""
+
+    ABSENT = "absent"
+    PARSED = "parsed"
+    UNSUPPORTED = "unsupported"
+
+
 @dataclass(frozen=True)
 class ElfParserPolicy:
     """Independent resource limits for structural ELF parsing."""
@@ -110,6 +118,11 @@ class ElfParserPolicy:
     max_dynamic_string_table_size: int = 16 * MIB
     max_dynamic_string_length: int = 4096
     max_needed_libraries: int = 512
+    max_dynamic_symbols: int = 32768
+    max_hash_buckets: int = 32768
+    max_gnu_hash_bloom_words: int = 8192
+    max_symbol_name_length: int = 4096
+    max_total_symbol_name_bytes: int = 16 * MIB
 
     def __post_init__(self) -> None:
         for field_name, value in vars(self).items():
@@ -184,6 +197,39 @@ class ElfDynamicEntry:
 
 
 @dataclass(frozen=True)
+class ElfDynamicSymbol:
+    """One bounded raw dynamic symbol with its resolved name."""
+
+    index: int
+    name_offset: int
+    name: str
+    value: int
+    size: int
+    info: int
+    other: int
+    section_index: int
+
+
+@dataclass(frozen=True)
+class ElfDynamicSymbolMetadata:
+    """Internal dynamic-symbol coverage and conservative classifications."""
+
+    status: ElfSymbolStatus
+    reason_code: str
+    count_source: str | None
+    symbols: tuple[ElfDynamicSymbol, ...] = ()
+    imports: tuple[str, ...] = ()
+    exports: tuple[str, ...] = ()
+
+
+ABSENT_ELF_DYNAMIC_SYMBOL_METADATA = ElfDynamicSymbolMetadata(
+    status=ElfSymbolStatus.ABSENT,
+    reason_code="elf-symbols-absent",
+    count_source=None,
+)
+
+
+@dataclass(frozen=True)
 class ElfDynamicMetadata:
     """Resolved dynamic-link metadata without raw bytes or physical paths."""
 
@@ -192,6 +238,7 @@ class ElfDynamicMetadata:
     soname: str | None
     string_table_vaddr: int | None
     string_table_size: int | None
+    symbol_metadata: ElfDynamicSymbolMetadata = ABSENT_ELF_DYNAMIC_SYMBOL_METADATA
 
 
 @dataclass(frozen=True)

@@ -6,9 +6,12 @@ import struct
 from pathlib import Path
 
 from ramo.native.models import (
+    ABSENT_ELF_DYNAMIC_SYMBOL_METADATA,
     DEFAULT_ELF_PARSER_POLICY,
     ElfDynamicEntry,
     ElfDynamicMetadata,
+    ElfDynamicSymbol,
+    ElfDynamicSymbolMetadata,
     ElfEndianness,
     ElfHeader,
     ElfParseResult,
@@ -16,6 +19,7 @@ from ramo.native.models import (
     ElfParserPolicy,
     ElfProgramHeader,
     ElfSectionHeader,
+    ElfSymbolStatus,
 )
 from ramo.native.reader import BoundedFileReader, ElfReaderError
 
@@ -34,12 +38,26 @@ PT_LOAD = 1
 PT_DYNAMIC = 2
 DT_NULL = 0
 DT_NEEDED = 1
+DT_HASH = 4
 DT_STRTAB = 5
+DT_SYMTAB = 6
 DT_STRSZ = 10
+DT_SYMENT = 11
 DT_SONAME = 14
+DT_GNU_HASH = 0x6FFFFEF5
 ELF32_DYNAMIC_ENTRY_SIZE = 8
 ELF64_DYNAMIC_ENTRY_SIZE = 16
+ELF32_SYMBOL_ENTRY_SIZE = 16
+ELF64_SYMBOL_ENTRY_SIZE = 24
 DYNAMIC_STRING_CHUNK_SIZE = 256
+STB_LOCAL = 0
+STB_GLOBAL = 1
+STB_WEAK = 2
+STV_DEFAULT = 0
+STV_INTERNAL = 1
+STV_HIDDEN = 2
+STV_PROTECTED = 3
+SHN_UNDEF = 0
 
 _ELF32_HEADER_FORMAT = "HHIIIIIHHHHHH"
 _ELF64_HEADER_FORMAT = "HHIQQQIHHHHHH"
@@ -49,6 +67,8 @@ _ELF32_SECTION_HEADER_FORMAT = "IIIIIIIIII"
 _ELF64_SECTION_HEADER_FORMAT = "IIQQQQIIQQ"
 _ELF32_DYNAMIC_ENTRY_FORMAT = "iI"
 _ELF64_DYNAMIC_ENTRY_FORMAT = "qQ"
+_ELF32_SYMBOL_ENTRY_FORMAT = "IIIBBH"
+_ELF64_SYMBOL_ENTRY_FORMAT = "IBBHQQ"
 
 
 class _ElfParseFailure(Exception):
@@ -372,18 +392,23 @@ def _map_vaddr_to_file_offset(
     return candidates.pop()
 
 
-def _read_dynamic_string(
+def _read_bounded_c_string(
     reader: BoundedFileReader,
     *,
     string_table_file_offset: int,
     string_table_size: int,
     string_offset: int,
-) -> str:
+    max_length: int,
+    offset_reason: str,
+    encoding_reason: str,
+    unterminated_reason: str,
+    limit_reason: str,
+) -> tuple[str, int]:
     if string_offset >= string_table_size:
-        _fail(ElfParseStatus.MALFORMED, "elf-dynamic-string-offset-invalid")
+        _fail(ElfParseStatus.MALFORMED, offset_reason)
 
     available = string_table_size - string_offset
-    probe_size = min(available, reader.policy.max_dynamic_string_length + 1)
+    probe_size = min(available, max_length + 1)
     encoded = bytearray()
     cursor = 0
     while cursor < probe_size:
@@ -395,21 +420,376 @@ def _read_dynamic_string(
         terminator = chunk.find(b"\x00")
         if terminator >= 0:
             encoded.extend(chunk[:terminator])
-            if len(encoded) > reader.policy.max_dynamic_string_length:
-                _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-dynamic-string-limit")
+            if len(encoded) > max_length:
+                _fail(ElfParseStatus.BUDGET_EXCEEDED, limit_reason)
             try:
-                return bytes(encoded).decode("utf-8", errors="strict")
-            except UnicodeDecodeError:
-                _fail(
-                    ElfParseStatus.MALFORMED,
-                    "elf-dynamic-string-invalid-encoding",
+                return (
+                    bytes(encoded).decode("utf-8", errors="strict"),
+                    len(encoded),
                 )
+            except UnicodeDecodeError:
+                _fail(ElfParseStatus.MALFORMED, encoding_reason)
         encoded.extend(chunk)
         cursor += chunk_size
 
-    if available > reader.policy.max_dynamic_string_length:
-        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-dynamic-string-limit")
-    _fail(ElfParseStatus.MALFORMED, "elf-dynamic-string-unterminated")
+    if available > max_length:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, limit_reason)
+    _fail(ElfParseStatus.MALFORMED, unterminated_reason)
+
+
+def _read_dynamic_string(
+    reader: BoundedFileReader,
+    *,
+    string_table_file_offset: int,
+    string_table_size: int,
+    string_offset: int,
+) -> str:
+    value, _ = _read_bounded_c_string(
+        reader,
+        string_table_file_offset=string_table_file_offset,
+        string_table_size=string_table_size,
+        string_offset=string_offset,
+        max_length=reader.policy.max_dynamic_string_length,
+        offset_reason="elf-dynamic-string-offset-invalid",
+        encoding_reason="elf-dynamic-string-invalid-encoding",
+        unterminated_reason="elf-dynamic-string-unterminated",
+        limit_reason="elf-dynamic-string-limit",
+    )
+    return value
+
+
+def _map_vaddr_with_reason(
+    reader: BoundedFileReader,
+    program_headers: tuple[ElfProgramHeader, ...],
+    virtual_address: int,
+    byte_length: int,
+    reason_code: str,
+) -> int:
+    try:
+        return _map_vaddr_to_file_offset(
+            reader,
+            program_headers,
+            virtual_address,
+            byte_length,
+        )
+    except _ElfParseFailure as exc:
+        if exc.reason_code in ("elf-vaddr-unmapped", "elf-vaddr-map-ambiguous"):
+            _fail(ElfParseStatus.MALFORMED, reason_code)
+        raise
+
+
+def _derive_sysv_symbol_count(
+    reader: BoundedFileReader,
+    endian_prefix: str,
+    program_headers: tuple[ElfProgramHeader, ...],
+    hash_vaddr: int,
+) -> int:
+    header_offset = _map_vaddr_with_reason(
+        reader,
+        program_headers,
+        hash_vaddr,
+        8,
+        "elf-sysv-hash-out-of-bounds",
+    )
+    nbucket, nchain = struct.unpack(
+        endian_prefix + "II",
+        reader.read_exact(header_offset, 8),
+    )
+    if nbucket > reader.policy.max_hash_buckets:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-sysv-hash-bucket-limit")
+    if nchain > reader.policy.max_dynamic_symbols:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-symbol-count-limit")
+
+    table_size = 8 + (4 * nbucket) + (4 * nchain)
+    _map_vaddr_with_reason(
+        reader,
+        program_headers,
+        hash_vaddr,
+        table_size,
+        "elf-sysv-hash-out-of-bounds",
+    )
+    return nchain
+
+
+def _derive_gnu_symbol_count(
+    reader: BoundedFileReader,
+    header: ElfHeader,
+    endian_prefix: str,
+    program_headers: tuple[ElfProgramHeader, ...],
+    gnu_hash_vaddr: int,
+) -> int:
+    header_offset = _map_vaddr_with_reason(
+        reader,
+        program_headers,
+        gnu_hash_vaddr,
+        16,
+        "elf-gnu-hash-header-invalid",
+    )
+    nbuckets, symoffset, bloom_size, _bloom_shift = struct.unpack(
+        endian_prefix + "IIII",
+        reader.read_exact(header_offset, 16),
+    )
+    if bloom_size == 0:
+        _fail(ElfParseStatus.MALFORMED, "elf-gnu-hash-header-invalid")
+    if nbuckets > reader.policy.max_hash_buckets:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-gnu-hash-bucket-limit")
+    if bloom_size > reader.policy.max_gnu_hash_bloom_words:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-gnu-hash-bloom-limit")
+    if symoffset > reader.policy.max_dynamic_symbols:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-symbol-count-limit")
+
+    bloom_word_size = 4 if header.class_bits == 32 else 8
+    bloom_byte_size = bloom_size * bloom_word_size
+    bucket_byte_size = nbuckets * 4
+    base_size = 16 + bloom_byte_size + bucket_byte_size
+    base_offset = _map_vaddr_with_reason(
+        reader,
+        program_headers,
+        gnu_hash_vaddr,
+        base_size,
+        "elf-gnu-hash-header-invalid",
+    )
+    bucket_offset = base_offset + 16 + bloom_byte_size
+
+    max_bucket = 0
+    for index in range(nbuckets):
+        (bucket,) = struct.unpack(
+            endian_prefix + "I",
+            reader.read_exact(bucket_offset + index * 4, 4),
+        )
+        if bucket == 0:
+            continue
+        if bucket < symoffset:
+            _fail(ElfParseStatus.MALFORMED, "elf-gnu-hash-bucket-invalid")
+        if bucket >= reader.policy.max_dynamic_symbols:
+            _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-symbol-count-limit")
+        max_bucket = max(max_bucket, bucket)
+
+    if max_bucket == 0:
+        return symoffset
+
+    current_symbol_index = max_bucket
+    chain_vaddr = gnu_hash_vaddr + base_size + (max_bucket - symoffset) * 4
+    while True:
+        if current_symbol_index >= reader.policy.max_dynamic_symbols:
+            _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-symbol-count-limit")
+        chain_offset = _map_vaddr_with_reason(
+            reader,
+            program_headers,
+            chain_vaddr,
+            4,
+            "elf-gnu-hash-chain-unterminated",
+        )
+        (chain_value,) = struct.unpack(
+            endian_prefix + "I",
+            reader.read_exact(chain_offset, 4),
+        )
+        if chain_value & 1:
+            return current_symbol_index + 1
+        current_symbol_index += 1
+        chain_vaddr += 4
+
+
+def _parse_dynamic_symbols(
+    reader: BoundedFileReader,
+    header: ElfHeader,
+    endian_prefix: str,
+    program_headers: tuple[ElfProgramHeader, ...],
+    entries: tuple[ElfDynamicEntry, ...],
+    string_table_vaddr: int | None,
+    string_table_size: int | None,
+) -> ElfDynamicSymbolMetadata:
+    symbol_table_vaddr = _unique_dynamic_value(
+        entries,
+        DT_SYMTAB,
+        "elf-symbol-symtab-conflict",
+    )
+    symbol_entry_size = _unique_dynamic_value(
+        entries,
+        DT_SYMENT,
+        "elf-symbol-syment-conflict",
+    )
+    sysv_hash_vaddr = _unique_dynamic_value(
+        entries,
+        DT_HASH,
+        "elf-symbol-hash-conflict",
+    )
+    gnu_hash_vaddr = _unique_dynamic_value(
+        entries,
+        DT_GNU_HASH,
+        "elf-symbol-gnu-hash-conflict",
+    )
+    if all(value is None for value in (
+        symbol_table_vaddr,
+        symbol_entry_size,
+        sysv_hash_vaddr,
+        gnu_hash_vaddr,
+    )):
+        return ABSENT_ELF_DYNAMIC_SYMBOL_METADATA
+    if symbol_table_vaddr is None:
+        _fail(ElfParseStatus.MALFORMED, "elf-symbol-symtab-missing")
+    if symbol_entry_size is None:
+        _fail(ElfParseStatus.MALFORMED, "elf-symbol-syment-missing")
+    if string_table_vaddr is None:
+        _fail(ElfParseStatus.MALFORMED, "elf-symbol-strtab-missing")
+    if string_table_size is None:
+        _fail(ElfParseStatus.MALFORMED, "elf-symbol-strsz-missing")
+
+    if header.class_bits == 32:
+        expected_entry_size = ELF32_SYMBOL_ENTRY_SIZE
+        entry_format = _ELF32_SYMBOL_ENTRY_FORMAT
+    else:
+        expected_entry_size = ELF64_SYMBOL_ENTRY_SIZE
+        entry_format = _ELF64_SYMBOL_ENTRY_FORMAT
+    if symbol_entry_size != expected_entry_size:
+        _fail(ElfParseStatus.MALFORMED, "elf-symbol-entry-size-invalid")
+
+    if sysv_hash_vaddr is None and gnu_hash_vaddr is None:
+        return ElfDynamicSymbolMetadata(
+            status=ElfSymbolStatus.UNSUPPORTED,
+            reason_code="elf-symbol-count-source-unsupported",
+            count_source=None,
+        )
+
+    sysv_count = (
+        _derive_sysv_symbol_count(
+            reader,
+            endian_prefix,
+            program_headers,
+            sysv_hash_vaddr,
+        )
+        if sysv_hash_vaddr is not None
+        else None
+    )
+    gnu_count = (
+        _derive_gnu_symbol_count(
+            reader,
+            header,
+            endian_prefix,
+            program_headers,
+            gnu_hash_vaddr,
+        )
+        if gnu_hash_vaddr is not None
+        else None
+    )
+    if sysv_count is not None and gnu_count is not None:
+        if sysv_count != gnu_count:
+            _fail(ElfParseStatus.MALFORMED, "elf-symbol-count-conflict")
+        symbol_count = sysv_count
+        count_source = "sysv+gnu-hash"
+    elif sysv_count is not None:
+        symbol_count = sysv_count
+        count_source = "sysv-hash"
+    else:
+        symbol_count = gnu_count
+        count_source = "gnu-hash"
+    if symbol_count is None or symbol_count > reader.policy.max_dynamic_symbols:
+        _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-symbol-count-limit")
+
+    symbol_table_offset = _map_vaddr_with_reason(
+        reader,
+        program_headers,
+        symbol_table_vaddr,
+        symbol_count * expected_entry_size,
+        "elf-symbol-table-unmapped",
+    )
+    string_table_offset: int | None = None
+    if symbol_count > 0:
+        if string_table_size > reader.policy.max_dynamic_string_table_size:
+            _fail(
+                ElfParseStatus.BUDGET_EXCEEDED,
+                "elf-dynamic-string-table-limit",
+            )
+        string_table_offset = _map_vaddr_to_file_offset(
+            reader,
+            program_headers,
+            string_table_vaddr,
+            string_table_size,
+        )
+
+    name_cache: dict[int, str] = {}
+    retained_name_bytes = 0
+
+    def resolve_name(name_offset: int) -> str:
+        nonlocal retained_name_bytes
+        if name_offset in name_cache:
+            return name_cache[name_offset]
+        if string_table_offset is None:
+            _fail(ElfParseStatus.MALFORMED, "elf-symbol-name-offset-invalid")
+        name, name_byte_length = _read_bounded_c_string(
+            reader,
+            string_table_file_offset=string_table_offset,
+            string_table_size=string_table_size,
+            string_offset=name_offset,
+            max_length=reader.policy.max_symbol_name_length,
+            offset_reason="elf-symbol-name-offset-invalid",
+            encoding_reason="elf-symbol-name-invalid-encoding",
+            unterminated_reason="elf-symbol-name-unterminated",
+            limit_reason="elf-symbol-name-limit",
+        )
+        if name_byte_length > (
+            reader.policy.max_total_symbol_name_bytes - retained_name_bytes
+        ):
+            _fail(
+                ElfParseStatus.BUDGET_EXCEEDED,
+                "elf-symbol-name-total-limit",
+            )
+        retained_name_bytes += name_byte_length
+        name_cache[name_offset] = name
+        return name
+
+    symbols: list[ElfDynamicSymbol] = []
+    imports: list[str] = []
+    exports: list[str] = []
+    for index in range(symbol_count):
+        values = struct.unpack(
+            endian_prefix + entry_format,
+            reader.read_exact(
+                symbol_table_offset + index * expected_entry_size,
+                expected_entry_size,
+            ),
+        )
+        if header.class_bits == 32:
+            name_offset, value, size, info, other, section_index = values
+        else:
+            name_offset, info, other, section_index, value, size = values
+        name = resolve_name(name_offset)
+        symbol = ElfDynamicSymbol(
+            index=index,
+            name_offset=name_offset,
+            name=name,
+            value=value,
+            size=size,
+            info=info,
+            other=other,
+            section_index=section_index,
+        )
+        symbols.append(symbol)
+
+        binding = info >> 4
+        visibility = other & 0x03
+        if (
+            name
+            and section_index == SHN_UNDEF
+            and binding in (STB_GLOBAL, STB_WEAK)
+        ):
+            imports.append(name)
+        if (
+            name
+            and section_index != SHN_UNDEF
+            and binding in (STB_GLOBAL, STB_WEAK)
+            and visibility in (STV_DEFAULT, STV_PROTECTED)
+        ):
+            exports.append(name)
+
+    return ElfDynamicSymbolMetadata(
+        status=ElfSymbolStatus.PARSED,
+        reason_code="elf-symbols-parsed",
+        count_source=count_source,
+        symbols=tuple(symbols),
+        imports=tuple(imports),
+        exports=tuple(exports),
+    )
 
 
 def _parse_dynamic_metadata(
@@ -455,60 +835,66 @@ def _parse_dynamic_metadata(
         _fail(ElfParseStatus.BUDGET_EXCEEDED, "elf-needed-library-limit")
 
     has_string_reference = needed_count > 0 or soname_offset is not None
-    if not has_string_reference:
-        return ElfDynamicMetadata(
-            entries=entries,
-            needed_libraries=(),
-            soname=None,
-            string_table_vaddr=string_table_vaddr,
-            string_table_size=string_table_size,
-        )
-    if string_table_vaddr is None:
-        _fail(ElfParseStatus.MALFORMED, "elf-dynamic-strtab-missing")
-    if string_table_size is None:
-        _fail(ElfParseStatus.MALFORMED, "elf-dynamic-strsz-missing")
-    if string_table_size == 0:
-        _fail(
-            ElfParseStatus.MALFORMED,
-            "elf-dynamic-string-table-size-invalid",
-        )
-    if string_table_size > reader.policy.max_dynamic_string_table_size:
-        _fail(
-            ElfParseStatus.BUDGET_EXCEEDED,
-            "elf-dynamic-string-table-limit",
-        )
+    needed_libraries: tuple[str, ...] = ()
+    soname: str | None = None
+    if has_string_reference:
+        if string_table_vaddr is None:
+            _fail(ElfParseStatus.MALFORMED, "elf-dynamic-strtab-missing")
+        if string_table_size is None:
+            _fail(ElfParseStatus.MALFORMED, "elf-dynamic-strsz-missing")
+        if string_table_size == 0:
+            _fail(
+                ElfParseStatus.MALFORMED,
+                "elf-dynamic-string-table-size-invalid",
+            )
+        if string_table_size > reader.policy.max_dynamic_string_table_size:
+            _fail(
+                ElfParseStatus.BUDGET_EXCEEDED,
+                "elf-dynamic-string-table-limit",
+            )
 
-    string_table_file_offset = _map_vaddr_to_file_offset(
+        string_table_file_offset = _map_vaddr_to_file_offset(
+            reader,
+            program_headers,
+            string_table_vaddr,
+            string_table_size,
+        )
+        cache: dict[int, str] = {}
+
+        def resolve(string_offset: int) -> str:
+            cached = cache.get(string_offset)
+            if cached is not None:
+                return cached
+            value = _read_dynamic_string(
+                reader,
+                string_table_file_offset=string_table_file_offset,
+                string_table_size=string_table_size,
+                string_offset=string_offset,
+            )
+            cache[string_offset] = value
+            return value
+
+        needed_libraries = tuple(
+            resolve(entry.value) for entry in entries if entry.tag == DT_NEEDED
+        )
+        soname = resolve(soname_offset) if soname_offset is not None else None
+
+    symbol_metadata = _parse_dynamic_symbols(
         reader,
+        header,
+        endian_prefix,
         program_headers,
+        entries,
         string_table_vaddr,
         string_table_size,
     )
-    cache: dict[int, str] = {}
-
-    def resolve(string_offset: int) -> str:
-        cached = cache.get(string_offset)
-        if cached is not None:
-            return cached
-        value = _read_dynamic_string(
-            reader,
-            string_table_file_offset=string_table_file_offset,
-            string_table_size=string_table_size,
-            string_offset=string_offset,
-        )
-        cache[string_offset] = value
-        return value
-
-    needed_libraries = tuple(
-        resolve(entry.value) for entry in entries if entry.tag == DT_NEEDED
-    )
-    soname = resolve(soname_offset) if soname_offset is not None else None
     return ElfDynamicMetadata(
         entries=entries,
         needed_libraries=needed_libraries,
         soname=soname,
         string_table_vaddr=string_table_vaddr,
         string_table_size=string_table_size,
+        symbol_metadata=symbol_metadata,
     )
 
 
