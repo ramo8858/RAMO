@@ -79,6 +79,37 @@ class NativeArchiveInventory:
 EMPTY_NATIVE_ARCHIVE_INVENTORY = NativeArchiveInventory()
 
 
+class FlutterPackagingState(str, Enum):
+    """Conservative state of Flutter native-library packaging signals."""
+
+    ABSENT = "absent"
+    DETECTED = "detected"
+    PARTIAL = "partial"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class FlutterAbiPackaging:
+    """Exact standard Flutter native-library presence for one ABI."""
+
+    abi: str
+    has_libflutter: bool
+    has_libapp: bool
+
+    @property
+    def has_complete_pair(self) -> bool:
+        return self.has_libflutter and self.has_libapp
+
+
+@dataclass(frozen=True)
+class FlutterPackagingMetadata:
+    """Path-free Flutter packaging observations from authoritative inventory."""
+
+    state: FlutterPackagingState
+    reason_code: str
+    abis: tuple[FlutterAbiPackaging, ...]
+
+
 class ElfParseStatus(str, Enum):
     """Internal outcome of parsing one untrusted ELF file."""
 
