@@ -372,14 +372,12 @@ _register_profile(RuleDecisionProfile(
 ))
 _register_profile(RuleDecisionProfile(
     rule_id="V6-RAW-SQL-CONCAT",
-    required_evidence_groups=("sql_sink", "concat_or_format", "tainted_input"),
-    negative_evidence_groups=("safe_marker",),
-    minimum_score=2,
+    required_evidence_groups=("sql_sink",),
+    minimum_score=1,
     severity_cap="High",
     confidence_cap="High",
     default_status="Risky",
-    confirmed_status_conditions=("all_required_present",),
-    explanation="Need a sink + concatenation + tainted source in the same statement; selectionArgs/? placeholders suppress.",
+    explanation="A bounded compound statement heuristic needs manual review; selectionArgs/? placeholders suppress before emission.",
 ))
 _register_profile(RuleDecisionProfile(
     rule_id="V2-SENSITIVE-LOGGING",
@@ -412,9 +410,8 @@ _register_profile(RuleDecisionProfile(
     severity_cap="Medium",
     confidence_cap="Medium",
     default_status="Observed",
-    confirmed_status_conditions=("all_required_present",),
     observation_only_conditions=("single_evidence",),
-    explanation="JS-enabled + addJavascriptInterface in the same block; elevate only with an additional remote-loader signal.",
+    explanation="Require same-receiver JS enablement and interface exposure; local correlation remains review-only without reachability analysis.",
 ))
 _register_profile(RuleDecisionProfile(
     rule_id="V5-CLEARTEXT-TRAFFIC",

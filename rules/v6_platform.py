@@ -116,11 +116,8 @@ def run_v6_platform_rules(ctx: AnalysisContext) -> None:
 
     sql_concat_hits = find_raw_sql_concat_hits(ctx.jvm_app_files)
     if sql_concat_hits:
-        # The detector already enforces sink + concat + tainted-source + no
-        # safe marker per logical statement, so each evidence is itself a
-        # multi-group match. We declare the three required groups by reusing
-        # the same evidence list, which keeps backward compatibility with the
-        # existing helper while satisfying the decision profile.
+        # This is one compound suspicious-statement heuristic. It must not be
+        # represented as independent sink, concatenation, and taint evidence.
         ctx.add_finding(
             rule_id="V6-RAW-SQL-CONCAT",
             category="V6",
@@ -135,8 +132,6 @@ def run_v6_platform_rules(ctx: AnalysisContext) -> None:
             tags=["platform", "sql", "injection", "review-required"],
             evidences_by_group={
                 "sql_sink": sql_concat_hits,
-                "concat_or_format": sql_concat_hits,
-                "tainted_input": sql_concat_hits,
             },
         )
 
@@ -170,7 +165,7 @@ def run_v6_platform_rules(ctx: AnalysisContext) -> None:
             rule_id="V6-WEBVIEW-JS-INTERFACE",
             category="V6",
             title="WebView JavaScript interface exposure observed",
-            description="JavaScript is enabled and a Java object is exposed to the WebView in the same logical block, or a bridge annotation was found in the same file. This should be reviewed together with the origin of the loaded content.",
+            description="JavaScript is enabled and a Java object is exposed on the same WebView receiver in one logical block. This should be reviewed together with the origin of the loaded content.",
             severity="Medium",
             confidence="Medium",
             status="Observed",

@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B/5A.3D batches."""
+"""Central, terminal CheckResult finalization for the 5A.3B/5A.3E batches."""
 
 from __future__ import annotations
 
@@ -191,6 +191,48 @@ _CONTRACTS = (
         required_sources=("manifest",),
         applicability="always-after-manifest-parse",
         no_finding_policy="complete-source-safe-condition",
+    ),
+    RuleResultContract(
+        rule_id="V6-EXPORTED-COMPONENTS-NO-PERMISSION",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("manifest",),
+        applicability="parsed-manifest-component-observation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-RAW-SQL-CONCAT",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-heuristic",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-OS-COMMAND-EXEC",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-WEBVIEW-JS-INTERFACE",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-WEBVIEW-FILE-ACCESS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V6-WEBVIEW-DEBUGGING",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
         rule_id="V7-DEBUGGABLE",
@@ -454,6 +496,12 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
     "V5-WEBVIEW-SSL-BYPASS": _finalize_unknown_only_rule,
     "V5-SENSITIVE-ARTIFACTS-IN-APP": _finalize_unknown_only_rule,
     "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
+    "V6-EXPORTED-COMPONENTS-NO-PERMISSION": _finalize_unknown_only_rule,
+    "V6-RAW-SQL-CONCAT": _finalize_unknown_only_rule,
+    "V6-OS-COMMAND-EXEC": _finalize_unknown_only_rule,
+    "V6-WEBVIEW-JS-INTERFACE": _finalize_unknown_only_rule,
+    "V6-WEBVIEW-FILE-ACCESS": _finalize_unknown_only_rule,
+    "V6-WEBVIEW-DEBUGGING": _finalize_unknown_only_rule,
     "V7-DEBUGGABLE": lambda ctx, contract: _finalize_manifest_boolean(
         ctx, contract, ctx.report.manifest.debuggable,
     ),
@@ -464,11 +512,11 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B/5A.3D result population against Findings."""
+    """Validate the terminal 5A.3B/5A.3E result population against Findings."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3D contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3E contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")

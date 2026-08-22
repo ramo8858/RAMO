@@ -48,11 +48,27 @@ def find_raw_sql_concat_hits(paths: Sequence[str]) -> list[Evidence]:
                 statement = block_text(window_for_line(list(read_text_lines_cached(path)), offset, before=1, after=2))
                 if not concat_re.search(statement):
                     continue
-                # Use the shared safe-marker helper to allow the decision layer
-                # to see the same logic via the "safe_marker" negative group.
+                # Preserve the existing recognized safe-marker suppression
+                # before a suspicious compound statement is emitted.
                 if has_safe_sql_marker(statement):
                     continue
-                if not tainted_name_re.search(statement):
+                # The sink name (rawQuery) and SQL text (for example WHERE)
+                # must not satisfy the attacker-relevant identifier check by
+                # themselves. Keep the existing markers, but evaluate them
+                # only against the surrounding code outside quoted literals
+                # and the two already-recognized sink method names.
+                code_context = re.sub(
+                    r'(?s)"(?:\\.|[^"\\])*"|'
+                    r"'(?:\\.|[^'\\])*'",
+                    " ",
+                    statement,
+                )
+                code_context = re.sub(
+                    r"(?i)\b(?:rawQuery|execSQL)\b",
+                    " ",
+                    code_context,
+                )
+                if not tainted_name_re.search(code_context):
                     continue
                 ev = Evidence(path=path, line_no=offset, snippet=truncate_text(statement),
                               source_type=path_source_type(path), group="sql_sink")
@@ -67,15 +83,16 @@ def find_webview_js_interface_hits(paths: Sequence[str]) -> list[Evidence]:
       - js_enabled         : the line that enabled JavaScript on the WebView
       - interface_added    : the line that called addJavascriptInterface
       - remote_loader      : a nearby loadUrl/loadData call with an HTTP source
-    The decision profile uses these groups to elevate to Confirmed only when
-    both js_enabled and interface_added are present in the same block.
+    Group identity is retained for decision evaluation; stored Finding evidence
+    remains deduped later through the normal context path.
     """
     enable_receiver_re = re.compile(
         r"(?i)(?:(?P<obj1>[A-Za-z_][A-Za-z0-9_]*)\.getSettings\s*\(\)\.setJavaScriptEnabled\s*\(\s*true\s*\)|(?P<obj2>[A-Za-z_][A-Za-z0-9_]*)\.setJavaScriptEnabled\s*\(\s*true\s*\))"
     )
     interface_receiver_re = re.compile(r"(?i)(?P<obj>[A-Za-z_][A-Za-z0-9_]*)\.addJavascriptInterface\s*\(")
-    annotation_re = re.compile(r"@JavascriptInterface")
-    remote_loader_re = re.compile(r"(?i)\.(?:loadUrl|loadData|loadDataWithBaseURL)\s*\(\s*[\"']https?://")
+    remote_loader_re = re.compile(
+        r"(?i)(?P<obj>[A-Za-z_][A-Za-z0-9_]*)\.(?:loadUrl|loadData|loadDataWithBaseURL)\s*\(\s*[\"']https?://"
+    )
     results: list[Evidence] = []
     for path in paths:
         if is_probably_test_or_sample_path(path):
@@ -83,8 +100,6 @@ def find_webview_js_interface_hits(paths: Sequence[str]) -> list[Evidence]:
         lines = list(read_text_lines_cached(path))
         if not lines:
             continue
-        file_text = "\n".join(lines)
-        file_has_annotation = bool(annotation_re.search(file_text))
         for start, _, block_lines in iter_logical_blocks(path):
             block = block_text(block_lines)
             if "addJavascriptInterface" not in block:
@@ -99,7 +114,7 @@ def find_webview_js_interface_hits(paths: Sequence[str]) -> list[Evidence]:
                 for im in iface_matches:
                     iface_obj = im.group("obj") or ""
                     same_receiver = bool(enable_obj and iface_obj and enable_obj == iface_obj)
-                    if not same_receiver and not file_has_annotation:
+                    if not same_receiver:
                         continue
                     enable_line = start + block[: em.start()].count("\n")
                     iface_line = start + block[: im.start()].count("\n")
@@ -115,12 +130,29 @@ def find_webview_js_interface_hits(paths: Sequence[str]) -> list[Evidence]:
                     break
                 if found:
                     break
-            # Look for a nearby remote loader in the same block.
-            for offset, line in enumerate(block_lines, start=start):
-                if remote_loader_re.search(line):
-                    results.append(Evidence(path=path, line_no=offset,
-                                            snippet=truncate_text(line),
-                                            source_type=path_source_type(path),
-                                            group="remote_loader"))
-                    break
-    return dedupe_evidences(results)
+            if found:
+                # Keep remote evidence only when it shares a block with a
+                # same-receiver JS/interface correlation.
+                for offset, line in enumerate(block_lines, start=start):
+                    loader_match = remote_loader_re.search(line)
+                    if loader_match and loader_match.group("obj") == enable_obj:
+                        results.append(Evidence(path=path, line_no=offset,
+                                                snippet=truncate_text(line),
+                                                source_type=path_source_type(path),
+                                                group="remote_loader"))
+                        break
+    seen: set[tuple[str, int | None, str, str, str]] = set()
+    grouped_results: list[Evidence] = []
+    for evidence in results:
+        key = (
+            evidence.path,
+            evidence.line_no,
+            evidence.source_type,
+            evidence.snippet,
+            evidence.group,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        grouped_results.append(evidence)
+    return grouped_results

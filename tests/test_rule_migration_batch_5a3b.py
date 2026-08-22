@@ -90,7 +90,7 @@ class FinalizerFoundationTests(unittest.TestCase):
         run_migrated_rule_groups(ctx)
         return ctx
 
-    def test_exact_twenty_six_migrated_contracts_exist_in_registry_order(self) -> None:
+    def test_exact_thirty_two_migrated_contracts_exist_in_registry_order(self) -> None:
         self.assertEqual(set(CONTRACTS_BY_RULE_ID), set(MIGRATED_RULE_IDS))
         self.assertEqual(
             MIGRATED_RULE_IDS,
@@ -119,16 +119,22 @@ class FinalizerFoundationTests(unittest.TestCase):
                 "V5-WEBVIEW-SSL-BYPASS",
                 "V5-SENSITIVE-ARTIFACTS-IN-APP",
                 "V6-DEPRECATED-PERMISSIONS",
+                "V6-EXPORTED-COMPONENTS-NO-PERMISSION",
+                "V6-RAW-SQL-CONCAT",
+                "V6-OS-COMMAND-EXEC",
+                "V6-WEBVIEW-JS-INTERFACE",
+                "V6-WEBVIEW-FILE-ACCESS",
+                "V6-WEBVIEW-DEBUGGING",
                 "V7-DEBUGGABLE",
                 "V7-TEST-ONLY",
             ),
         )
 
-    def test_finalization_creates_exactly_twenty_six_registry_ordered_results(self) -> None:
+    def test_finalization_creates_exactly_thirty_two_registry_ordered_results(self) -> None:
         ctx = self._complete_no_reference_context()
         results = finalize_migrated_rule_results(ctx)
         self.assertEqual(tuple(result.rule_id for result in results), MIGRATED_RULE_IDS)
-        self.assertEqual(len(results), 26)
+        self.assertEqual(len(results), 32)
         self.assertEqual(set(result.rule_id for result in results), set(MIGRATED_RULE_IDS))
         other_rule_ids = {entry.rule_id for entry in RULE_REGISTRY} - set(MIGRATED_RULE_IDS)
         self.assertFalse(set(result.rule_id for result in results) & other_rule_ids)
