@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
+from enum import Enum
 
 
 MIB = 1024 * 1024
@@ -76,3 +77,108 @@ class NativeArchiveInventory:
 
 
 EMPTY_NATIVE_ARCHIVE_INVENTORY = NativeArchiveInventory()
+
+
+class ElfParseStatus(str, Enum):
+    """Internal outcome of parsing one untrusted ELF file."""
+
+    PARSED = "parsed"
+    MALFORMED = "malformed"
+    UNSUPPORTED = "unsupported"
+    OVERSIZED = "oversized"
+    BUDGET_EXCEEDED = "budget-exceeded"
+    IO_ERROR = "io-error"
+
+
+class ElfEndianness(str, Enum):
+    """Byte order declared by ``EI_DATA``."""
+
+    LITTLE = "little"
+    BIG = "big"
+
+
+@dataclass(frozen=True)
+class ElfParserPolicy:
+    """Independent resource limits for structural ELF parsing."""
+
+    max_file_size: int = 128 * MIB
+    max_single_read: int = 1 * MIB
+    max_total_read_bytes: int = 64 * MIB
+    max_program_headers: int = 256
+    max_section_headers: int = 4096
+
+    def __post_init__(self) -> None:
+        for field_name, value in vars(self).items():
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{field_name} must be a positive integer.")
+        if self.max_single_read > self.max_total_read_bytes:
+            raise ValueError("max_single_read cannot exceed max_total_read_bytes.")
+
+
+DEFAULT_ELF_PARSER_POLICY = ElfParserPolicy()
+
+
+@dataclass(frozen=True)
+class ElfHeader:
+    """Standard ELF identification and file-header fields."""
+
+    class_bits: int
+    endianness: ElfEndianness
+    os_abi: int
+    abi_version: int
+    e_type: int
+    e_machine: int
+    e_version: int
+    e_entry: int
+    e_phoff: int
+    e_shoff: int
+    e_flags: int
+    e_ehsize: int
+    e_phentsize: int
+    e_phnum: int
+    e_shentsize: int
+    e_shnum: int
+    e_shstrndx: int
+
+
+@dataclass(frozen=True)
+class ElfProgramHeader:
+    """Raw structural fields from one program-header entry."""
+
+    p_type: int
+    p_flags: int
+    p_offset: int
+    p_vaddr: int
+    p_paddr: int
+    p_filesz: int
+    p_memsz: int
+    p_align: int
+
+
+@dataclass(frozen=True)
+class ElfSectionHeader:
+    """Raw structural fields from one section-header entry."""
+
+    sh_name: int
+    sh_type: int
+    sh_flags: int
+    sh_addr: int
+    sh_offset: int
+    sh_size: int
+    sh_link: int
+    sh_info: int
+    sh_addralign: int
+    sh_entsize: int
+
+
+@dataclass(frozen=True)
+class ElfParseResult:
+    """Path-free deterministic result for one structural ELF parse."""
+
+    status: ElfParseStatus
+    reason_code: str
+    file_size: int
+    bytes_read: int
+    header: ElfHeader | None = None
+    program_headers: tuple[ElfProgramHeader, ...] = ()
+    section_headers: tuple[ElfSectionHeader, ...] = ()
