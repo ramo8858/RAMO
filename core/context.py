@@ -29,7 +29,7 @@ except ImportError:  # Backward compatibility with pre-phase-1 constants.py.
 
     def standards_for_rule(rule_id: str, fallback_category: str = "") -> dict[str, object]:
         return {"standard_category": fallback_category, "standards": {}}
-from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel
+from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel, SourceState
 from ramo.output import Output
 from ramo.search.filters import (
     dedupe_evidences,
@@ -39,6 +39,7 @@ from ramo.search.filters import (
 )
 from ramo.core.decision import RULE_DECISION_PROFILES, evaluate_rule_decision
 from ramo.core.check_results import ordered_check_results, validate_check_result
+from ramo.core.source_health import SourceHealthTracker, ordered_source_results
 
 
 def _normalise_standards(value: object) -> dict[str, list[str]]:
@@ -123,6 +124,7 @@ class AnalysisContext:
             app_package=self.app_package,
             keep_native=True,
         )
+        self.source_health = SourceHealthTracker(report)
         excluded_count = max(0, len(self.code_files) - len(self.code_app_files))
         if excluded_count:
             note = f"Excluded {excluded_count} third-party/generated code files from rule scanning."
@@ -177,6 +179,32 @@ class AnalysisContext:
                 f"    {result.rule_id}: {result.outcome.value} | Confidence: {result.confidence} | "
                 f"Reason: {result.reason_code} | Required: {required} | Available: {available} | "
                 f"Findings: {result.finding_count}"
+            )
+            for note in result.coverage_notes:
+                self.out.line(f"      Coverage: {note}")
+
+    def source_state(self, source_id: str) -> Optional[SourceState]:
+        """Return the exact current health state for one symbolic source."""
+        return self.source_health.source_state(source_id)
+
+    def required_sources_complete(self, *source_ids: str) -> bool:
+        """True only when every named source is explicitly COMPLETE."""
+        return self.source_health.required_sources_complete(*source_ids)
+
+    def emit_source_results(self) -> None:
+        """Emit the additive console/TXT source-health section when present."""
+        results = ordered_source_results(self.report.source_results)
+        if not results:
+            return
+        self.out.line("")
+        self.out.line("==>> Source Coverage / Source Health")
+        self.out.hr()
+        for result in results:
+            reasons = ",".join(result.reason_codes) or "-"
+            self.out.line(
+                f"    {result.source_id}: {result.state.value} | Reasons: {reasons} | "
+                f"Observed: {result.observed_items} | Failed: {result.failed_items} | "
+                f"Skipped: {result.skipped_items}"
             )
             for note in result.coverage_notes:
                 self.out.line(f"      Coverage: {note}")

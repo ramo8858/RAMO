@@ -8,13 +8,17 @@ Moved from RAMO_V5.py section:
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Pattern, Sequence
+from typing import TYPE_CHECKING, Pattern, Sequence
 
 from ramo.core.layout import path_source_type
-from ramo.models import Evidence
+from ramo.models import Evidence, SourceState
 from ramo.search.filters import dedupe_evidences
+
+if TYPE_CHECKING:
+    from ramo.core.source_health import SourceHealthTracker
 
 
 COMMENT_ONLY_LINE_RE = re.compile(r"^\s*(?://|/\*|\*|#|<!--)")
@@ -30,12 +34,87 @@ def truncate_text(text: str, limit: int = 240) -> str:
     return text[: limit - 1] + "…"
 
 
+@dataclass(frozen=True)
+class _TextReadResult:
+    lines: tuple[str, ...]
+    state: SourceState
+    reason_code: str = ""
+
+
 @lru_cache(maxsize=20000)
-def read_text_lines_cached(path: str) -> tuple[str, ...]:
+def _read_text_result_cached(path: str) -> _TextReadResult:
     try:
-        return tuple(Path(path).read_text(encoding="utf-8", errors="ignore").splitlines())
+        data = Path(path).read_bytes()
+    except OSError:
+        return _TextReadResult(lines=(), state=SourceState.ERROR, reason_code="source-read-error")
     except Exception:
-        return tuple()
+        return _TextReadResult(lines=(), state=SourceState.ERROR, reason_code="source-read-error")
+    try:
+        text = data.decode("utf-8")
+        return _TextReadResult(lines=tuple(text.splitlines()), state=SourceState.COMPLETE)
+    except UnicodeError:
+        # Preserve the legacy errors="ignore" evidence stream while exposing
+        # that some bytes were not reliably decoded.
+        text = data.decode("utf-8", errors="ignore")
+        lines = tuple(text.splitlines())
+        state = SourceState.PARTIAL if lines else SourceState.ERROR
+        return _TextReadResult(lines=lines, state=state, reason_code="source-decode-error")
+
+
+def _text_source_id(path: str) -> str:
+    source_type = path_source_type(path)
+    if source_type in {"java", "kotlin"}:
+        return "jadx_source"
+    if source_type == "smali":
+        return "apktool_tree"
+    return "resource_text"
+
+
+def _record_text_read(
+    path: str,
+    result: _TextReadResult,
+    source_health: "SourceHealthTracker",
+) -> None:
+    source_id = _text_source_id(path)
+    if result.state is SourceState.COMPLETE:
+        source_health.record_item(source_id, SourceState.COMPLETE, item_key=path)
+    elif result.state is SourceState.PARTIAL:
+        source_health.record_item(
+            source_id,
+            SourceState.PARTIAL,
+            item_key=path,
+            reason_codes=(result.reason_code,),
+            coverage_notes=("One or more text items were only partially decoded.",),
+            observed=True,
+            failed=True,
+        )
+    else:
+        source_health.record_item(
+            source_id,
+            SourceState.ERROR,
+            item_key=path,
+            reason_codes=(result.reason_code,),
+            coverage_notes=("One or more text items could not be read reliably.",),
+            observed=False,
+            failed=True,
+        )
+
+
+def read_text_lines_cached(
+    path: str,
+    *,
+    source_health: "SourceHealthTracker | None" = None,
+) -> tuple[str, ...]:
+    result = _read_text_result_cached(path)
+    if source_health is not None:
+        _record_text_read(path, result, source_health)
+    return result.lines
+
+
+def inspect_text_sources(paths: Sequence[str], source_health: "SourceHealthTracker") -> None:
+    """Record readability for rule-relevant text files using the shared cache."""
+    for path in sorted(set(paths)):
+        read_text_lines_cached(path, source_health=source_health)
 
 
 def compile_any_regex(patterns: Sequence[str], *, ignore_case: bool = False) -> list[Pattern[str]]:
@@ -66,10 +145,11 @@ def search_text_files(
     max_total: int = 400,
     capture_mode: str = "line",
     skip_line_regexes: Sequence[Pattern[str]] = (),
+    source_health: "SourceHealthTracker | None" = None,
 ) -> list[Evidence]:
     results: list[Evidence] = []
     for path in paths:
-        lines = read_text_lines_cached(path)
+        lines = read_text_lines_cached(path, source_health=source_health)
         if not lines:
             continue
         per_file = 0

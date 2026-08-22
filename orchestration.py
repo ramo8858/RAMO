@@ -16,10 +16,13 @@ from ramo.constants import (
     COLOR_RESET,
 )
 from ramo.models import Coverage, DecompiledLayout, ManifestModel, ReportModel
+from ramo.models import SourceState, ToolRun
 from ramo.output import Output
 from ramo.parsers.manifest import parse_manifest
 from ramo.parsers.network_security import parse_network_security
 from ramo.core.context import AnalysisContext
+from ramo.search.binary import inspect_binary_sources
+from ramo.search.text import inspect_text_sources
 from ramo.rules.v2_storage import run_v2_storage_rules
 from ramo.rules.v3_crypto import run_v3_crypto_rules
 from ramo.rules.v4_auth import run_v4_auth_rules
@@ -46,7 +49,7 @@ def print_manifest_summary(out: Output, manifest: ManifestModel) -> None:
     out.c(COLOR_RESET)
     out.hr()
     if manifest.parse_error:
-        out.line(f"    Parse error: {manifest.parse_error}")
+        out.line("    Parse error: manifest parsing did not complete.")
         return
     out.line(f"    package: {manifest.package or '<unknown>'}")
     out.line(f"    versionName: {manifest.version_name or '<unknown>'}")
@@ -66,6 +69,164 @@ def print_manifest_summary(out: Output, manifest: ManifestModel) -> None:
         f"activities={counts.get('activity', 0) + counts.get('activity-alias', 0)}, "
         f"providers={counts.get('provider', 0)}, receivers={counts.get('receiver', 0)}, services={counts.get('service', 0)}"
     )
+
+
+def _find_tool_run(tool_runs: list[ToolRun], tool_name: str) -> ToolRun | None:
+    prefix = tool_name.casefold()
+    return next(
+        (run for run in tool_runs if (run.name or "").casefold().startswith(prefix)),
+        None,
+    )
+
+
+def _record_tool_source(
+    ctx: AnalysisContext,
+    *,
+    source_id: str,
+    tool_name: str,
+    usable_output: bool,
+) -> None:
+    tool_run = _find_tool_run(ctx.report.tool_runs, tool_name)
+    if tool_run is None:
+        return
+    item_key = f"{tool_name}-tool-output"
+    if tool_run.status == "success":
+        ctx.source_health.record_item(source_id, SourceState.COMPLETE, item_key=item_key)
+    elif usable_output:
+        ctx.source_health.record_item(
+            source_id,
+            SourceState.PARTIAL,
+            item_key=item_key,
+            reason_codes=("source-partial-tool-output",),
+            coverage_notes=("The upstream tool did not complete, but usable output remained.",),
+        )
+    elif tool_run.status == "skipped":
+        ctx.source_health.record_item(
+            source_id,
+            SourceState.MISSING,
+            item_key=item_key,
+            reason_codes=("source-tool-output-missing",),
+            coverage_notes=("The expected source tree was not produced.",),
+            observed=False,
+            failed=True,
+        )
+    else:
+        ctx.source_health.record_item(
+            source_id,
+            SourceState.ERROR,
+            item_key=item_key,
+            reason_codes=("source-tool-error",),
+            coverage_notes=("The upstream tool failed before reliable source output was available.",),
+            observed=False,
+            failed=True,
+        )
+
+
+def record_tool_source_health(ctx: AnalysisContext) -> None:
+    """Translate existing ToolRun state into source-tree health."""
+    layout = ctx.layout
+    _record_tool_source(
+        ctx,
+        source_id="jadx_source",
+        tool_name="jadx",
+        usable_output=bool(layout.java_files or layout.kotlin_files or layout.resources_root),
+    )
+    _record_tool_source(
+        ctx,
+        source_id="apktool_tree",
+        tool_name="apktool",
+        usable_output=bool(layout.apktool_dir or layout.smali_files),
+    )
+
+
+def record_structured_source_health(ctx: AnalysisContext) -> None:
+    """Record Manifest and referenced NSC acquisition/parse reliability only."""
+    manifest_path = ctx.layout.manifest_path
+    if not manifest_path or not Path(manifest_path).exists():
+        ctx.source_health.record_item(
+            "manifest",
+            SourceState.MISSING,
+            item_key="manifest-artifact",
+            reason_codes=("source-missing",),
+            coverage_notes=("The expected Android Manifest artifact was unavailable.",),
+            observed=False,
+            failed=True,
+        )
+    elif ctx.report.manifest.parse_error:
+        ctx.source_health.record_item(
+            "manifest",
+            SourceState.ERROR,
+            item_key="manifest-artifact",
+            reason_codes=("manifest-parse-error",),
+            coverage_notes=("Android Manifest parsing did not complete.",),
+            observed=False,
+            failed=True,
+        )
+        ctx.add_warning("Android Manifest parsing did not complete; manifest coverage is unavailable.")
+    else:
+        ctx.source_health.record_item("manifest", SourceState.COMPLETE, item_key="manifest-artifact")
+
+    if not ctx.report.manifest.network_security_config:
+        return
+    network = ctx.report.network_security
+    if not network.exists:
+        ctx.source_health.record_item(
+            "network_security_config",
+            SourceState.MISSING,
+            item_key="network-security-config-artifact",
+            reason_codes=("network-config-missing",),
+            coverage_notes=("The referenced Network Security Config resource was unavailable.",),
+            observed=False,
+            failed=True,
+        )
+        ctx.add_warning("The referenced Network Security Config resource was not found; network policy coverage is incomplete.")
+    elif network.parse_error:
+        ctx.source_health.record_item(
+            "network_security_config",
+            SourceState.ERROR,
+            item_key="network-security-config-artifact",
+            reason_codes=("network-config-parse-error",),
+            coverage_notes=("Network Security Config parsing did not complete.",),
+            observed=False,
+            failed=True,
+        )
+        ctx.add_warning("Network Security Config parsing did not complete; network policy coverage is unavailable.")
+    else:
+        ctx.source_health.record_item(
+            "network_security_config",
+            SourceState.COMPLETE,
+            item_key="network-security-config-artifact",
+        )
+
+
+def record_file_source_health(ctx: AnalysisContext) -> None:
+    """Record current bounded text and Native coverage without changing detectors."""
+    inspect_text_sources(ctx.all_text_app_files, ctx.source_health)
+    inspect_binary_sources(ctx.native_app_files, ctx.source_health)
+
+    included_native = set(ctx.native_app_files)
+    for path in sorted(set(ctx.layout.native_libs)):
+        ctx.source_health.record_item(
+            "native_binary",
+            SourceState.UNSUPPORTED,
+            item_key=path,
+            reason_codes=("native-structured-analysis-unsupported",),
+            coverage_notes=("Structured Native binary analysis is not implemented in this milestone.",),
+            observed=False,
+            failed=False,
+            skipped=True,
+        )
+        if path not in included_native:
+            ctx.source_health.record_item(
+                "native_strings",
+                SourceState.PARTIAL,
+                item_key=path,
+                reason_codes=("native-item-filtered",),
+                coverage_notes=("One or more Native items remain outside current printable-string inspection.",),
+                observed=False,
+                failed=False,
+                skipped=True,
+            )
 
 
 def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *, max_evidence: int) -> None:
@@ -93,6 +254,9 @@ def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *
     )
 
     ctx = AnalysisContext(report, layout, out, max_evidence=max_evidence)
+    record_tool_source_health(ctx)
+    record_structured_source_health(ctx)
+    record_file_source_health(ctx)
     if report.coverage.smali_files == 0:
         ctx.add_warning("No Smali files were available for analysis. Resilience coverage may be partial.")
         report.partial_scan = True
@@ -104,6 +268,7 @@ def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *
     run_v6_platform_rules(ctx)
     run_v7_code_quality_rules(ctx)
     run_v8_resilience_rules(ctx)
+    ctx.emit_source_results()
     ctx.emit_check_results()
 
     severity_counts = Counter(f.severity for f in report.findings)

@@ -16,6 +16,7 @@ from typing import Optional
 
 from ramo.models import ReportModel
 from ramo.core.check_results import ordered_check_results
+from ramo.core.source_health import ordered_source_results
 from ramo.core.sensitive_redaction import SensitiveRedactor
 
 
@@ -395,6 +396,20 @@ def public_report_copy(
             ),
         )
         for internal_result in ordered_check_results(report.check_results)
+    ]
+    public.source_results = [
+        replace(
+            internal_result,
+            reason_codes=tuple(
+                public_text(reason_code, external=True)
+                for reason_code in internal_result.reason_codes
+            ),
+            coverage_notes=tuple(
+                public_text(note, external=True)
+                for note in internal_result.coverage_notes
+            ),
+        )
+        for internal_result in ordered_source_results(report.source_results)
     ]
 
     for public_tool, internal_tool in zip(public.tool_runs, report.tool_runs):

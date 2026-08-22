@@ -7,25 +7,47 @@ Moved from RAMO_V5.py section:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Pattern, Sequence
+from typing import TYPE_CHECKING, Pattern, Sequence
 
 from ramo.constants import BINARY_STRING_RE
-from ramo.models import Evidence
+from ramo.models import Evidence, SourceState
 from ramo.search.filters import dedupe_evidences
 from ramo.search.text import truncate_text
 
+if TYPE_CHECKING:
+    from ramo.core.source_health import SourceHealthTracker
+
+
+@dataclass(frozen=True)
+class _BinaryReadResult:
+    strings: tuple[str, ...]
+    state: SourceState
+    reason_code: str = ""
+
 
 @lru_cache(maxsize=2000)
-def extract_ascii_strings_cached(path: str, *, min_length: int = 4, max_size_mb: int = 20) -> tuple[str, ...]:
+def _extract_ascii_strings_result_cached(
+    path: str,
+    *,
+    min_length: int = 4,
+    max_size_mb: int = 20,
+) -> _BinaryReadResult:
     file_path = Path(path)
     try:
         if file_path.stat().st_size > max_size_mb * 1024 * 1024:
-            return tuple()
+            return _BinaryReadResult(
+                strings=(),
+                state=SourceState.PARTIAL,
+                reason_code="source-item-size-skipped",
+            )
         data = file_path.read_bytes()
+    except OSError:
+        return _BinaryReadResult(strings=(), state=SourceState.ERROR, reason_code="source-read-error")
     except Exception:
-        return tuple()
+        return _BinaryReadResult(strings=(), state=SourceState.ERROR, reason_code="source-read-error")
     results: list[str] = []
     for match in BINARY_STRING_RE.finditer(data):
         blob = match.group(0)
@@ -35,7 +57,60 @@ def extract_ascii_strings_cached(path: str, *, min_length: int = 4, max_size_mb:
             results.append(blob.decode("ascii", errors="ignore"))
         except Exception:
             continue
-    return tuple(results)
+    return _BinaryReadResult(strings=tuple(results), state=SourceState.COMPLETE)
+
+
+def _record_binary_read(
+    path: str,
+    result: _BinaryReadResult,
+    source_health: "SourceHealthTracker",
+) -> None:
+    if result.state is SourceState.COMPLETE:
+        source_health.record_item("native_strings", SourceState.COMPLETE, item_key=path)
+    elif result.reason_code == "source-item-size-skipped":
+        source_health.record_item(
+            "native_strings",
+            SourceState.PARTIAL,
+            item_key=path,
+            reason_codes=(result.reason_code,),
+            coverage_notes=("A native item exceeded the bounded string-inspection size limit.",),
+            observed=False,
+            failed=False,
+            skipped=True,
+        )
+    else:
+        source_health.record_item(
+            "native_strings",
+            SourceState.ERROR,
+            item_key=path,
+            reason_codes=(result.reason_code,),
+            coverage_notes=("One or more native items could not be read reliably.",),
+            observed=False,
+            failed=True,
+        )
+
+
+def extract_ascii_strings_cached(
+    path: str,
+    *,
+    min_length: int = 4,
+    max_size_mb: int = 20,
+    source_health: "SourceHealthTracker | None" = None,
+) -> tuple[str, ...]:
+    result = _extract_ascii_strings_result_cached(
+        path,
+        min_length=min_length,
+        max_size_mb=max_size_mb,
+    )
+    if source_health is not None:
+        _record_binary_read(path, result, source_health)
+    return result.strings
+
+
+def inspect_binary_sources(paths: Sequence[str], source_health: "SourceHealthTracker") -> None:
+    """Record bounded printable-string coverage for current Native inputs."""
+    for path in sorted(set(paths)):
+        extract_ascii_strings_cached(path, source_health=source_health)
 
 
 def search_binary_strings(
@@ -45,10 +120,11 @@ def search_binary_strings(
     max_per_file: int = 20,
     max_total: int = 200,
     capture_mode: str = "line",
+    source_health: "SourceHealthTracker | None" = None,
 ) -> list[Evidence]:
     results: list[Evidence] = []
     for path in paths:
-        strings = extract_ascii_strings_cached(path)
+        strings = extract_ascii_strings_cached(path, source_health=source_health)
         if not strings:
             continue
         per_file = 0

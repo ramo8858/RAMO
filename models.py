@@ -90,6 +90,29 @@ class CheckResult:
     finding_count: int = 0
 
 
+class SourceState(str, Enum):
+    """Availability and processing health for one symbolic analysis source."""
+
+    COMPLETE = "COMPLETE"
+    PARTIAL = "PARTIAL"
+    MISSING = "MISSING"
+    ERROR = "ERROR"
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+@dataclass(frozen=True)
+class SourceResult:
+    """Bounded public summary of scan-local source coverage."""
+
+    source_id: str
+    state: SourceState
+    reason_codes: tuple[str, ...] = ()
+    observed_items: int = 0
+    failed_items: int = 0
+    skipped_items: int = 0
+    coverage_notes: tuple[str, ...] = ()
+
+
 @dataclass
 class ToolRun:
     name: str
@@ -223,6 +246,7 @@ class ReportModel:
     network_security: NetworkSecurityModel = field(default_factory=NetworkSecurityModel)
     findings: list[Finding] = field(default_factory=list)
     check_results: list[CheckResult] = field(default_factory=list)
+    source_results: list[SourceResult] = field(default_factory=list)
 
 
 @dataclass

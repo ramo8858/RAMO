@@ -2,83 +2,83 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A - Rule-Correctness Foundation
+## Active plan: Milestone 5A.2 - Source Completeness & Error Propagation
 
 ### Goal
 
-Split the accepted Milestone 5A audit response into three reviewable stages. This active stage, 5A.1, adds a backward-compatible per-rule decision model, validation boundary, identity registry, and public reporting without changing any existing detector semantics.
+Add scan-local, machine-readable source-health tracking so later rule migration can distinguish a successful zero-hit inspection from missing, failed, partial, or unsupported source coverage without changing current rule findings.
 
 ### In scope
 
-- **5A.1 CheckResult / decision foundation:** introduce the six canonical outcomes, bounded symbolic coverage fields, central validation/recording, all 43 stable rule identities, and additive JSON/HTML/TXT output.
-- Require explicit complete required-source declarations before PASS; reject duplicate per-rule decisions and evidence-free FAIL/REVIEW outcomes.
-- Preserve all existing Finding fields, rule IDs, detector triggers, severities, statuses, exit codes, and legacy callers with empty `check_results`.
-- Route public check content through PathPrivacy and SensitiveRedactor without mutating the internal report.
-- Add standard-library synthetic tests for validation, compatibility, privacy, serialization, rendering, and deterministic registry order.
-- **5A.2 source-completeness/error propagation:** later connect actual parser/analyzer availability, partial coverage, unsupported sources, and operational failures to UNKNOWN/ERROR decisions.
-- **5A.3 rule migration + decision correctness fixes:** later migrate existing rules, fix decision contracts, and address the deferred `selected_evidences` linkage defect.
+- **5A.1 completed at `74fc47a`:** CheckResult, decision validation, 43 stable identities, report-aware Finding linkage, and additive check reporting.
+- **5A.2 active:** add SourceState/SourceResult, deterministic scan-local aggregation, source queries, and additive source-health reporting.
+- Propagate text/binary read failures, the bounded Native string size skip, Manifest/NSC reliability, and existing JADX/Apktool ToolRun outcomes without changing detector triggers.
+- Preserve the existing seven symbolic source IDs and keep physical item keys private to the in-memory tracker.
+- Set or preserve `partial_scan` for material degraded coverage; zero-match successful reads remain COMPLETE contributions.
+- **5A.3 future:** migrate rules to CheckResults and repair deferred rule/decision correctness defects.
 
 ### Out of scope
 
-- Implementing source-completeness tracking or parser/error propagation (5A.2).
-- Migrating any existing rule or fixing SQL, WebView, allowBackup, exported-component, SafetyNet, or `selected_evidences` semantics (5A.3).
-- Manifest/Network Security Config semantic correction, which remains a separate later milestone.
-- Native/Flutter analysis, which remains a separate later milestone.
-- Schema-version migration, exit-code changes, dependencies, real/private APKs, JADX, Apktool, network access, or Kali acceptance.
+- Rule migration, automatic CheckResult creation, or changing CheckResult available sources (5A.3).
+- SQL, WebView, allowBackup, exported-component, SafetyNet, or `selected_evidences` fixes.
+- Manifest defaults and Network Security Config inheritance/effective policy semantics.
+- ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
+- Schema-version or exit-code changes, dependencies, real/private APKs, external tool execution, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- The accepted read-only audit identified 43 current IDs: 37 Finding outputs and 6 legacy Note outputs.
-- `ReportModel` currently contains positive Findings only, so an absent Finding cannot distinguish PASS, NOT_APPLICABLE, UNKNOWN, or ERROR.
-- Existing confidence strings are `High`, `Medium`, and `Low`; this milestone reuses that public vocabulary.
-- JSON serialization already uses a sanitized dataclass copy; HTML and console/TXT have established privacy/redaction boundaries.
-- The `DecisionResult.selected_evidences` linkage defect and known detector correctness bugs are explicitly deferred to 5A.3.
+- Baseline `74fc47a` has 216 accepted tests and the completed 5A.1 decision foundation.
+- Text and binary helpers currently collapse successful empty input, read failure, and bounded size omission to empty evidence collections.
+- Manifest/NSC models retain parse state and ToolRun retains execution state, but neither is normalized into rule-consumable source health.
+- Native processing remains printable-string-only with a 20 MiB item limit and current ownership exclusions.
+- PathPrivacy and SensitiveRedactor already define the public presentation boundary.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Code | `models.py`, `core/check_results.py`, `core/context.py`, `rules/registry.py` | Add CheckOutcome/CheckResult, validation, canonical ordering, and one recording API. |
-| Reports | `core/path_privacy.py`, `reporting/`, `orchestration.py` | Add sanitized, deterministic check output only when results exist. |
-| Tests/docs | `tests/test_check_*.py`, `PLANS.md` | Prove the 5A.1 invariants and record the 5A.1/5A.2/5A.3 split. |
+| Code | `models.py`, `core/source_health.py`, `core/context.py`, `search/text.py`, `search/binary.py`, `orchestration.py` | Add immutable source results, scan-local aggregation and queries, and explicit error/skip/tool/structured-source propagation. |
+| Reports | `core/path_privacy.py`, `reporting/` | Add sanitized deterministic source-health output only when results exist. |
+| Tests/docs | `tests/test_source_*.py`, `PLANS.md` | Prove source-state, propagation, privacy, compatibility, and deterministic-reporting invariants. |
 
 ### Security and privacy assumptions
 
-- APK-derived content remains untrusted and is never executed; 5A.1 uses synthetic models only.
+- APK-derived content remains untrusted and is never executed; 5A.2 uses synthetic models and temporary files only.
 - Windows remains the authoring/test host, while Kali remains the sole scanner execution and acceptance environment.
 - Symbolic sources never contain physical paths. Free-form coverage notes are bounded and public copies are path/secret sanitized defensively.
 - No third-party dependency, network access, private data, real APK, external Android tool, or commit is needed.
 
 ### Design decisions
 
-- Define `CheckOutcome` as the canonical six-value string enum and keep `CheckResult` data-only with tuple-backed source/note fields.
-- Validate registered normalized rule IDs, current confidence vocabulary, kebab-case reason codes, canonical symbolic source IDs, bounded notes, and outcome/finding-count consistency.
-- PASS requires at least one declared required source and inclusion of every required source in available sources; empty-hit behavior alone cannot create PASS.
-- Store one result per rule through `AnalysisContext.record_check_result`; reject duplicates and sort by the immutable 43-entry registry order.
-- Keep the registry identity-only: rule ID, current title, category, and legacy FINDING/NOTE output type.
-- Serialize `check_results` additively and render a compact HTML and console/TXT section only when populated.
-- Preserve the legacy empty-result wording; when decisions exist, use neutral no-positive-finding wording and identify unresolved UNKNOWN/ERROR checks.
+- Define `SourceState` independently from `CheckOutcome` and keep frozen `SourceResult` records tuple-backed and bounded.
+- Aggregate per-item events inside `AnalysisContext`; item keys may support in-memory deduplication but never enter public results.
+- Resolve mixed success and degradation to PARTIAL; preserve prior PARTIAL/ERROR evidence when later successful items arrive.
+- Treat successful readable zero-hit text or zero-string Native input as COMPLETE processing, not a finding or security verdict.
+- Translate existing ToolRun, Manifest, referenced NSC, text-read, Native-read, size-skip, and Native-exclusion facts into the existing seven symbolic source IDs.
+- Keep Native structured analysis explicitly UNSUPPORTED and retain the current 20 MiB string limit and ownership exclusions.
+- Serialize and render source results additively after PathPrivacy and SensitiveRedactor processing, without changing CheckResults or findings.
 
 ### Verification
 
-- Focused tests cover all outcomes, positive/negative validation, duplicate rejection, 43 registry identities, compatibility, rendering, privacy/redaction, immutability, and cross-format ordering.
+- Focused tests cover all five states, mixed aggregation, validation, queries, text/binary/Manifest/NSC/tool propagation, Native limitations, compatibility, rendering, privacy/redaction, immutability, and cross-format ordering.
 - Required Windows checks use Python 3.14 with isolated bytecode output, three focused unittest modules, full discovery, `git diff --check`, and complete diff/status inspection.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- Until 5A.2 and 5A.3, current rules do not populate the new field and absence of a CheckResult retains legacy ambiguity.
-- A finding count is foundational linkage metadata, not yet a full evidence identity relation.
-- Source availability values represent declarations only; they do not yet prove analyzer completeness.
-- Rollback removes the additive model/registry/report paths, focused tests, and this active plan change; no persisted schema migration is involved.
+- Until 5A.3, rules do not consume source health to populate CheckResults, so current finding behavior remains unchanged.
+- Text and Native states cover only the current developer-owned/filter-selected inputs; exclusions are represented as degraded coverage rather than silently claimed complete.
+- `native_binary` remains UNSUPPORTED because printable strings are not structured ELF analysis, and no Dart source-recovery claim is made.
+- Rollback removes the additive source model/tracker/report paths, focused tests, and this active-plan update; no persisted schema migration is involved.
 
 ### Done criteria
 
-- Invalid PASS, evidence-free FAIL/REVIEW, finding-bearing non-applicable/unresolved outcomes, invalid IDs/confidence/sources, and duplicate rule results are rejected centrally.
-- The registry contains exactly the 43 inspected current IDs in deterministic order with no duplicates.
-- Legacy ReportModel construction and Finding JSON shape remain compatible; `check_results` is additive and empty by default.
-- JSON, HTML, and console/TXT expose the same registry order and sanitize check-result public content without mutating the internal model.
-- Focused and full Windows tests pass; all deferred 5A.2/5A.3 and later analyzer semantics remain untouched and are reported explicitly.
+- All five states and mixed aggregation are validated centrally with stable source IDs, bounded symbolic reasons/notes, deterministic order, and private item keys.
+- Text/binary successful empty input differs from read/decode failure, and the existing Native size bound produces an explicit skipped contribution.
+- Manifest, referenced NSC, JADX, Apktool, resource text, Native strings, and unsupported structured Native coverage propagate honestly without weakening existing scan blocking.
+- Legacy ReportModel construction and Finding/CheckResult behavior remain compatible; `source_results` is additive and empty by default.
+- JSON, HTML, and console/TXT expose the same source order and sanitize source public content without mutating the internal model.
+- Focused and full Windows tests pass; 5A.3 rule migration and deferred Manifest/NSC/Native/Flutter semantics remain untouched and are reported explicitly.
 
 ## Goal
 

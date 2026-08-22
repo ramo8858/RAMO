@@ -71,11 +71,13 @@ def build_html_report(
     package_text = report.manifest.package or "<unknown>"
 
     # ----- Hero / case-card -----
+    sources_nav_html = '<a href="#sources">Sources</a>' if report.source_results else ""
     checks_nav_html = '<a href="#checks">Checks</a>' if report.check_results else ""
     nav_html = f"""
       <nav class="navlinks">
         <a href="#case">Case</a>
         <a href="#timeline">Timeline</a>
+        {sources_nav_html}
         {checks_nav_html}
         <a href="#tools">Tools</a>
         <a href="#methodology">Methodology</a>
@@ -105,6 +107,10 @@ def build_html_report(
     ])
 
     # ----- Sidebar -----
+    sources_sidebar_html = (
+        f"<a href='#sources'>Source Health <span class='count'>{len(report.source_results)}</span></a>"
+        if report.source_results else ""
+    )
     checks_sidebar_html = (
         f"<a href='#checks'>Check / Coverage Results <span class='count'>{len(report.check_results)}</span></a>"
         if report.check_results else ""
@@ -116,6 +122,7 @@ def build_html_report(
         "<nav class='side-nav'>"
         f"<a href='#case'>Case summary <span class='count'>{total_findings}</span></a>"
         f"<a href='#timeline'>Finding timeline <span class='count'>chapters</span></a>"
+        f"{sources_sidebar_html}"
         f"{checks_sidebar_html}"
         f"<a href='#metadata'>APK metadata <span class='count'>hash</span></a>"
         f"<a href='#tools'>Tool health <span class='count'>{len(report.tool_runs)}</span></a>"
@@ -148,10 +155,23 @@ def build_html_report(
             f"<div>{chapter_cards}</div>"
             "</div>"
         )
+    elif (
+        any(result.outcome.value in {"UNKNOWN", "ERROR"} for result in report.check_results)
+        and any(result.state.value != "COMPLETE" for result in report.source_results)
+    ):
+        timeline_body = (
+            "<div class='desc'>No positive findings are recorded; one or more checks remain unresolved "
+            "and source coverage is incomplete. Review Check / Coverage Results and Source Coverage / Source Health.</div>"
+        )
     elif any(result.outcome.value in {"UNKNOWN", "ERROR"} for result in report.check_results):
         timeline_body = (
             "<div class='desc'>No positive findings are recorded; one or more checks remain unresolved. "
             "Review Check / Coverage Results.</div>"
+        )
+    elif any(result.state.value != "COMPLETE" for result in report.source_results):
+        timeline_body = (
+            "<div class='desc'>No positive findings are recorded; source coverage is incomplete. "
+            "Review Source Coverage / Source Health.</div>"
         )
     elif report.check_results:
         timeline_body = (
@@ -220,6 +240,36 @@ def build_html_report(
         f"{render_tool_health(report)}"
         "</section>"
     )
+
+    # ----- Additive source coverage / health -----
+    source_results_html = ""
+    if report.source_results:
+        source_rows: list[str] = []
+        for result in report.source_results:
+            reasons = ", ".join(result.reason_codes) or "-"
+            notes = "<br>".join(html_escape(note) for note in result.coverage_notes) or "-"
+            source_rows.append(
+                "<tr class='search-target' "
+                f"data-sev='' data-tags='{html_attr(result.state.value.lower())}'>"
+                f"<td><code>{html_escape(result.source_id)}</code></td>"
+                f"<td><span class='badge info'>{html_escape(result.state.value)}</span></td>"
+                f"<td><code>{html_escape(reasons)}</code></td>"
+                f"<td>{result.observed_items}</td>"
+                f"<td>{result.failed_items}</td>"
+                f"<td>{result.skipped_items}</td>"
+                f"<td>{notes}</td>"
+                "</tr>"
+            )
+        source_results_html = (
+            "<section class='section' id='sources'>"
+            "<div class='section-head'><div><h2>Source Coverage / Source Health</h2>"
+            "<div class='desc'>Source availability and processing reliability for later rule decisions. "
+            "COMPLETE describes source processing only; it is not a security verdict.</div></div></div>"
+            "<div class='table-wrap'><table class='table'>"
+            "<thead><tr><th>Source</th><th>State</th><th>Reasons</th><th>Observed</th>"
+            "<th>Failed</th><th>Skipped</th><th>Coverage notes</th></tr></thead>"
+            f"<tbody>{''.join(source_rows)}</tbody></table></div></section>"
+        )
 
     # ----- Additive per-rule check outcomes -----
     check_results_html = ""
@@ -982,6 +1032,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
         f"{timeline_html}"
         f"{metadata_html}"
         f"{tools_html}"
+        f"{source_results_html}"
         f"{check_results_html}"
         f"{methodology_html}"
         f"{files_html}"
