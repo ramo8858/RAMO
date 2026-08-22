@@ -1,4 +1,4 @@
-"""Central, terminal CheckResult finalization for the 5A.3B/5A.3C batches."""
+"""Central, terminal CheckResult finalization for the 5A.3B/5A.3D batches."""
 
 from __future__ import annotations
 
@@ -109,10 +109,80 @@ _CONTRACTS = (
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
+        rule_id="V4-THIRD-PARTY-COOKIES",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V4-SENSITIVE-COOKIE-MANAGEMENT",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-correlation",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V4-WEBVIEW-SAVE-PASSWORD",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V4-BIOMETRIC-ENROLLMENT-INVALIDATION",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
         rule_id="V5-CLEARTEXT-DOMAIN-EXCEPTIONS",
         positive_outcome=CheckOutcome.REVIEW,
         required_sources=("manifest", "network_security_config"),
         applicability="network-security-config-reference",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-HTTP-URL-LITERALS",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("jadx_source", "apktool_tree", "resource_text"),
+        applicability="developer-owned-code-or-resource-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-WEAK-TLS",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-TRUSTMANAGER-ACCEPT-ALL",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-HOSTNAME-VERIFIER-BYPASS",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source",),
+        applicability="developer-owned-jvm-source-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-WEBVIEW-SSL-BYPASS",
+        positive_outcome=CheckOutcome.FAIL,
+        required_sources=("jadx_source", "apktool_tree"),
+        applicability="developer-owned-code-search",
+        no_finding_policy="semantic-negative-not-provable",
+    ),
+    RuleResultContract(
+        rule_id="V5-SENSITIVE-ARTIFACTS-IN-APP",
+        positive_outcome=CheckOutcome.REVIEW,
+        required_sources=("apktool_tree",),
+        applicability="apktool-artifact-tree-search",
         no_finding_policy="semantic-negative-not-provable",
     ),
     RuleResultContract(
@@ -272,8 +342,8 @@ def _finalize_deprecated_permissions(ctx: AnalysisContext, contract: RuleResultC
     return _with_rule_id(result, contract.rule_id)
 
 
-def _finalize_heuristic_rule(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
-    """Finalize a V2/V3 heuristic rule without treating a zero-hit as safe."""
+def _finalize_unknown_only_rule(ctx: AnalysisContext, contract: RuleResultContract) -> CheckResult:
+    """Finalize a heuristic rule without treating a zero-hit as safe."""
     findings = _findings_for(ctx, contract.rule_id)
     if findings:
         if contract.rule_id == "V2-HARDCODED-SECRETS":
@@ -360,19 +430,29 @@ def _finalize_scoped_cleartext(ctx: AnalysisContext, contract: RuleResultContrac
 
 
 _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResult]] = {
-    "V2-WORLD-READABLE-WRITABLE": _finalize_heuristic_rule,
-    "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE": _finalize_heuristic_rule,
-    "V2-EXTERNAL-STORAGE-SENSITIVE": _finalize_heuristic_rule,
-    "V2-SENSITIVE-LOGGING": _finalize_heuristic_rule,
-    "V2-CLIPBOARD-SENSITIVE": _finalize_heuristic_rule,
-    "V2-HARDCODED-SECRETS": _finalize_heuristic_rule,
-    "V3-WEAK-HASH": _finalize_heuristic_rule,
-    "V3-WEAK-CIPHER": _finalize_heuristic_rule,
-    "V3-STATIC-IV-NONCE": _finalize_heuristic_rule,
-    "V3-HARDCODED-CRYPTO-KEY": _finalize_heuristic_rule,
-    "V3-WEAK-PRNG": _finalize_heuristic_rule,
-    "V3-NONCRYPTO-RANDOM-SENSITIVE": _finalize_heuristic_rule,
+    "V2-WORLD-READABLE-WRITABLE": _finalize_unknown_only_rule,
+    "V2-PLAINTEXT-SHARED-PREFS-SENSITIVE": _finalize_unknown_only_rule,
+    "V2-EXTERNAL-STORAGE-SENSITIVE": _finalize_unknown_only_rule,
+    "V2-SENSITIVE-LOGGING": _finalize_unknown_only_rule,
+    "V2-CLIPBOARD-SENSITIVE": _finalize_unknown_only_rule,
+    "V2-HARDCODED-SECRETS": _finalize_unknown_only_rule,
+    "V3-WEAK-HASH": _finalize_unknown_only_rule,
+    "V3-WEAK-CIPHER": _finalize_unknown_only_rule,
+    "V3-STATIC-IV-NONCE": _finalize_unknown_only_rule,
+    "V3-HARDCODED-CRYPTO-KEY": _finalize_unknown_only_rule,
+    "V3-WEAK-PRNG": _finalize_unknown_only_rule,
+    "V3-NONCRYPTO-RANDOM-SENSITIVE": _finalize_unknown_only_rule,
+    "V4-THIRD-PARTY-COOKIES": _finalize_unknown_only_rule,
+    "V4-SENSITIVE-COOKIE-MANAGEMENT": _finalize_unknown_only_rule,
+    "V4-WEBVIEW-SAVE-PASSWORD": _finalize_unknown_only_rule,
+    "V4-BIOMETRIC-ENROLLMENT-INVALIDATION": _finalize_unknown_only_rule,
     "V5-CLEARTEXT-DOMAIN-EXCEPTIONS": _finalize_scoped_cleartext,
+    "V5-HTTP-URL-LITERALS": _finalize_unknown_only_rule,
+    "V5-WEAK-TLS": _finalize_unknown_only_rule,
+    "V5-TRUSTMANAGER-ACCEPT-ALL": _finalize_unknown_only_rule,
+    "V5-HOSTNAME-VERIFIER-BYPASS": _finalize_unknown_only_rule,
+    "V5-WEBVIEW-SSL-BYPASS": _finalize_unknown_only_rule,
+    "V5-SENSITIVE-ARTIFACTS-IN-APP": _finalize_unknown_only_rule,
     "V6-DEPRECATED-PERMISSIONS": _finalize_deprecated_permissions,
     "V7-DEBUGGABLE": lambda ctx, contract: _finalize_manifest_boolean(
         ctx, contract, ctx.report.manifest.debuggable,
@@ -384,11 +464,11 @@ _FINALIZERS: dict[str, Callable[[AnalysisContext, RuleResultContract], CheckResu
 
 
 def validate_migrated_rule_results(ctx: AnalysisContext) -> None:
-    """Validate the terminal 5A.3B/5A.3C result population against Findings."""
+    """Validate the terminal 5A.3B/5A.3D result population against Findings."""
     actual_ids = tuple(result.rule_id for result in ctx.report.check_results)
     if actual_ids != MIGRATED_RULE_IDS:
         raise ValueError(
-            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3C contract set"
+            "migrated CheckResult IDs must exactly match the 5A.3B/5A.3D contract set"
         )
     if ctx.report.check_results != ordered_check_results(ctx.report.check_results):
         raise ValueError("migrated CheckResults must use registry order")

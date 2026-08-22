@@ -117,6 +117,7 @@ def find_permissive_hostname_verifier_hits(paths: Sequence[str]) -> list[Evidenc
         if not text or not impl_re.search(text):
             continue
         lines = list(read_text_lines_cached(path))
+        body_hit_for_current_file = False
         for match in verify_re.finditer(text):
             body = (match.group("body") or "").strip()
             if not re.search(r"return\s+true\s*;", body):
@@ -125,7 +126,8 @@ def find_permissive_hostname_verifier_hits(paths: Sequence[str]) -> list[Evidenc
                 continue
             line_no = line_number_from_offset(text, match.start())
             results.append(Evidence(path=path, line_no=line_no, snippet=truncate_text(line_at(lines, line_no) or match.group(0)), source_type=path_source_type(path)))
-        if not results and re.search(r"ALLOW_ALL_HOSTNAME_VERIFIER|AllowAllHostnameVerifier|NullHostnameVerifier|NO_VERIFY", text):
+            body_hit_for_current_file = True
+        if not body_hit_for_current_file and re.search(r"ALLOW_ALL_HOSTNAME_VERIFIER|AllowAllHostnameVerifier|NullHostnameVerifier|NO_VERIFY", text):
             line_no = line_number_from_offset(text, re.search(r"ALLOW_ALL_HOSTNAME_VERIFIER|AllowAllHostnameVerifier|NullHostnameVerifier|NO_VERIFY", text).start())
             results.append(Evidence(path=path, line_no=line_no, snippet=truncate_text(line_at(lines, line_no)), source_type=path_source_type(path)))
     return dedupe_evidences(results)
