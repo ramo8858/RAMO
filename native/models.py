@@ -105,6 +105,14 @@ class ElfSymbolStatus(str, Enum):
     UNSUPPORTED = "unsupported"
 
 
+class ElfBuildIdStatus(str, Enum):
+    """Internal availability of bounded GNU Build ID metadata."""
+
+    ABSENT = "absent"
+    PARSED = "parsed"
+    UNSUPPORTED = "unsupported"
+
+
 @dataclass(frozen=True)
 class ElfParserPolicy:
     """Independent resource limits for structural ELF parsing."""
@@ -123,6 +131,8 @@ class ElfParserPolicy:
     max_gnu_hash_bloom_words: int = 8192
     max_symbol_name_length: int = 4096
     max_total_symbol_name_bytes: int = 16 * MIB
+    max_note_records: int = 4096
+    max_build_id_bytes: int = 128
 
     def __post_init__(self) -> None:
         for field_name, value in vars(self).items():
@@ -230,6 +240,22 @@ ABSENT_ELF_DYNAMIC_SYMBOL_METADATA = ElfDynamicSymbolMetadata(
 
 
 @dataclass(frozen=True)
+class ElfBuildIdMetadata:
+    """Internal GNU Build ID coverage without raw note bytes or paths."""
+
+    status: ElfBuildIdStatus
+    reason_code: str
+    value: str | None
+
+
+ABSENT_ELF_BUILD_ID_METADATA = ElfBuildIdMetadata(
+    status=ElfBuildIdStatus.ABSENT,
+    reason_code="elf-build-id-absent",
+    value=None,
+)
+
+
+@dataclass(frozen=True)
 class ElfDynamicMetadata:
     """Resolved dynamic-link metadata without raw bytes or physical paths."""
 
@@ -253,3 +279,4 @@ class ElfParseResult:
     program_headers: tuple[ElfProgramHeader, ...] = ()
     section_headers: tuple[ElfSectionHeader, ...] = ()
     dynamic: ElfDynamicMetadata | None = None
+    build_id_metadata: ElfBuildIdMetadata = ABSENT_ELF_BUILD_ID_METADATA

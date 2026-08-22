@@ -6,8 +6,11 @@ import struct
 from pathlib import Path
 
 from ramo.native.models import (
+    ABSENT_ELF_BUILD_ID_METADATA,
     ABSENT_ELF_DYNAMIC_SYMBOL_METADATA,
     DEFAULT_ELF_PARSER_POLICY,
+    ElfBuildIdMetadata,
+    ElfBuildIdStatus,
     ElfDynamicEntry,
     ElfDynamicMetadata,
     ElfDynamicSymbol,
@@ -36,6 +39,7 @@ SHN_XINDEX = 0xFFFF
 SHT_NOBITS = 8
 PT_LOAD = 1
 PT_DYNAMIC = 2
+PT_NOTE = 4
 DT_NULL = 0
 DT_NEEDED = 1
 DT_HASH = 4
@@ -58,6 +62,8 @@ STV_INTERNAL = 1
 STV_HIDDEN = 2
 STV_PROTECTED = 3
 SHN_UNDEF = 0
+NT_GNU_BUILD_ID = 3
+ELF_NOTE_HEADER_SIZE = 12
 
 _ELF32_HEADER_FORMAT = "HHIIIIIHHHHHH"
 _ELF64_HEADER_FORMAT = "HHIQQQIHHHHHH"
@@ -69,6 +75,7 @@ _ELF32_DYNAMIC_ENTRY_FORMAT = "iI"
 _ELF64_DYNAMIC_ENTRY_FORMAT = "qQ"
 _ELF32_SYMBOL_ENTRY_FORMAT = "IIIBBH"
 _ELF64_SYMBOL_ENTRY_FORMAT = "IBBHQQ"
+_ELF_NOTE_HEADER_FORMAT = "III"
 
 
 class _ElfParseFailure(Exception):
@@ -898,12 +905,106 @@ def _parse_dynamic_metadata(
     )
 
 
+def _align_to_four(value: int) -> int:
+    """Return the smallest four-byte-aligned integer not below ``value``."""
+
+    return value + ((-value) & 3)
+
+
+def _parse_build_id_metadata(
+    reader: BoundedFileReader,
+    endian_prefix: str,
+    program_headers: tuple[ElfProgramHeader, ...],
+) -> ElfBuildIdMetadata:
+    parsed_values: set[str] = set()
+    saw_size_limit = False
+    saw_empty = False
+    note_count = 0
+
+    for segment in program_headers:
+        if segment.p_type != PT_NOTE or segment.p_filesz == 0:
+            continue
+        cursor = segment.p_offset
+        segment_end = segment.p_offset + segment.p_filesz
+        while cursor < segment_end:
+            remaining = segment_end - cursor
+            if remaining < ELF_NOTE_HEADER_SIZE:
+                if remaining <= 3:
+                    break
+                _fail(ElfParseStatus.MALFORMED, "elf-note-trailing-data-invalid")
+
+            note_count += 1
+            if note_count > reader.policy.max_note_records:
+                return ElfBuildIdMetadata(
+                    status=ElfBuildIdStatus.UNSUPPORTED,
+                    reason_code="elf-note-record-limit",
+                    value=None,
+                )
+
+            namesz, descsz, note_type = struct.unpack(
+                endian_prefix + _ELF_NOTE_HEADER_FORMAT,
+                reader.read_exact(cursor, ELF_NOTE_HEADER_SIZE),
+            )
+            name_start = cursor + ELF_NOTE_HEADER_SIZE
+            padded_name_size = _align_to_four(namesz)
+            if padded_name_size > segment_end - name_start:
+                _fail(ElfParseStatus.MALFORMED, "elf-note-name-out-of-bounds")
+
+            descriptor_start = name_start + padded_name_size
+            padded_descriptor_size = _align_to_four(descsz)
+            if padded_descriptor_size > segment_end - descriptor_start:
+                _fail(
+                    ElfParseStatus.MALFORMED,
+                    "elf-note-descriptor-out-of-bounds",
+                )
+
+            if note_type == NT_GNU_BUILD_ID and namesz == 4:
+                note_name = reader.read_exact(name_start, 4)
+                if note_name == b"GNU\x00":
+                    if descsz == 0:
+                        saw_empty = True
+                    elif descsz > reader.policy.max_build_id_bytes:
+                        saw_size_limit = True
+                    else:
+                        parsed_values.add(
+                            reader.read_exact(descriptor_start, descsz).hex()
+                        )
+
+            cursor = descriptor_start + padded_descriptor_size
+
+    if len(parsed_values) > 1:
+        return ElfBuildIdMetadata(
+            status=ElfBuildIdStatus.UNSUPPORTED,
+            reason_code="elf-build-id-conflict",
+            value=None,
+        )
+    if saw_size_limit:
+        return ElfBuildIdMetadata(
+            status=ElfBuildIdStatus.UNSUPPORTED,
+            reason_code="elf-build-id-size-limit",
+            value=None,
+        )
+    if saw_empty:
+        return ElfBuildIdMetadata(
+            status=ElfBuildIdStatus.UNSUPPORTED,
+            reason_code="elf-build-id-empty",
+            value=None,
+        )
+    if parsed_values:
+        return ElfBuildIdMetadata(
+            status=ElfBuildIdStatus.PARSED,
+            reason_code="elf-build-id-parsed",
+            value=next(iter(parsed_values)),
+        )
+    return ABSENT_ELF_BUILD_ID_METADATA
+
+
 def parse_elf(
     path: str | Path,
     *,
     policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
 ) -> ElfParseResult:
-    """Parse bounded structural and PT_DYNAMIC metadata from one ELF file."""
+    """Parse bounded structural, dynamic, and GNU Build ID ELF metadata."""
 
     try:
         reader = BoundedFileReader.open(path, policy=policy)
@@ -925,6 +1026,11 @@ def parse_elf(
             dynamic = _parse_dynamic_metadata(
                 reader,
                 header,
+                endian_prefix,
+                program_headers,
+            )
+            build_id_metadata = _parse_build_id_metadata(
+                reader,
                 endian_prefix,
                 program_headers,
             )
@@ -959,4 +1065,5 @@ def parse_elf(
             program_headers=program_headers,
             section_headers=section_headers,
             dynamic=dynamic,
+            build_id_metadata=build_id_metadata,
         )
