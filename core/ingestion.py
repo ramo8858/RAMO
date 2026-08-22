@@ -25,6 +25,7 @@ from ramo.native.models import (
     DEFAULT_NATIVE_INVENTORY_POLICY,
     EMPTY_NATIVE_ARCHIVE_INVENTORY,
     NativeArchiveEntry,
+    NativeArchiveIdentity,
     NativeArchiveInventory,
     NativeInventoryPolicy,
     abi_from_logical_path,
@@ -656,28 +657,27 @@ class _NativeInventoryAccumulator:
     def observe(
         self,
         *,
-        logical_path: str,
-        compressed_size: int,
-        uncompressed_size: int,
+        identity: NativeArchiveIdentity,
     ) -> None:
         self.total_native_count += 1
-        self.total_declared_native_bytes += uncompressed_size
+        self.total_declared_native_bytes += identity.uncompressed_size
         if len(self.retained_entries) >= self.policy.max_retained_entries:
             return
         if (
-            self.retained_declared_native_bytes + uncompressed_size
+            self.retained_declared_native_bytes + identity.uncompressed_size
             > self.policy.max_retained_declared_bytes
         ):
             return
-        filename = logical_path.rsplit("/", 1)[-1]
+        filename = identity.logical_path.rsplit("/", 1)[-1]
         self.retained_entries.append(NativeArchiveEntry(
-            logical_path=logical_path,
+            logical_path=identity.logical_path,
             filename=filename,
-            abi=abi_from_logical_path(logical_path),
-            compressed_size=compressed_size,
-            uncompressed_size=uncompressed_size,
+            abi=abi_from_logical_path(identity.logical_path),
+            compressed_size=identity.compressed_size,
+            uncompressed_size=identity.uncompressed_size,
+            identity=identity,
         ))
-        self.retained_declared_native_bytes += uncompressed_size
+        self.retained_declared_native_bytes += identity.uncompressed_size
 
     def build(self) -> NativeArchiveInventory:
         return NativeArchiveInventory(
@@ -718,17 +718,19 @@ def _safe_logical_archive_path(name: str) -> str:
     return "/".join(normalized_parts)
 
 
-def _zip64_central_sizes(
+def _zip64_central_values(
     compressed_size: int,
     uncompressed_size: int,
+    local_header_offset: int,
     extra: bytes,
-) -> tuple[Optional[tuple[int, int]], Optional[ApkPreflightResult]]:
-    """Resolve ZIP64 Central Directory sizes without reading entry payloads."""
+) -> tuple[Optional[tuple[int, int, int]], Optional[ApkPreflightResult]]:
+    """Resolve ZIP64 Central Directory sizes and local-header offset."""
 
     needs_compressed = compressed_size == _ZIP64_SENTINEL_32
     needs_uncompressed = uncompressed_size == _ZIP64_SENTINEL_32
-    if not needs_compressed and not needs_uncompressed:
-        return (compressed_size, uncompressed_size), None
+    needs_local_offset = local_header_offset == _ZIP64_SENTINEL_32
+    if not needs_compressed and not needs_uncompressed and not needs_local_offset:
+        return (compressed_size, uncompressed_size, local_header_offset), None
 
     cursor = 0
     zip64_payload: bytes | None = None
@@ -759,6 +761,7 @@ def _zip64_central_sizes(
 
     resolved_uncompressed = uncompressed_size
     resolved_compressed = compressed_size
+    resolved_local_offset = local_header_offset
     if needs_uncompressed:
         value = read_value()
         if value is None:
@@ -769,7 +772,16 @@ def _zip64_central_sizes(
         if value is None:
             return None, _invalid_zip_end_metadata()
         resolved_compressed = value
-    return (resolved_compressed, resolved_uncompressed), None
+    if needs_local_offset:
+        value = read_value()
+        if value is None:
+            return None, _invalid_zip_end_metadata()
+        resolved_local_offset = value
+    return (
+        resolved_compressed,
+        resolved_uncompressed,
+        resolved_local_offset,
+    ), None
 
 
 def _count_central_directory_records(
@@ -800,12 +812,15 @@ def _count_central_directory_records(
             return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
 
         flags = fields[3]
+        compression_method = fields[4]
+        crc32 = fields[7]
         compressed_size = fields[8]
         uncompressed_size = fields[9]
         filename_length = fields[10]
         extra_length = fields[11]
         comment_length = fields[12]
         disk_start = fields[13]
+        local_header_offset = fields[16]
         if disk_start != 0:
             return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
 
@@ -815,6 +830,7 @@ def _count_central_directory_records(
         if next_position > central_directory_end:
             return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
 
+        physical_index = physical_count
         physical_count += 1
         if physical_count > metadata.declared_entry_count:
             return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _failure(
@@ -844,21 +860,30 @@ def _count_central_directory_records(
                 "unsafe-entry-path",
                 "The APK contains an unsafe archive entry path.",
             )
-        sizes, size_failure = _zip64_central_sizes(
+        resolved_values, value_failure = _zip64_central_values(
             compressed_size,
             uncompressed_size,
+            local_header_offset,
             extra,
         )
-        if size_failure is not None or sizes is None:
-            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, size_failure
-        compressed_size, uncompressed_size = sizes
+        if value_failure is not None or resolved_values is None:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, value_failure
+        compressed_size, uncompressed_size, local_header_offset = resolved_values
 
         is_directory = physical_name.replace("\\", "/").endswith("/")
         if not is_directory and logical_path.rsplit("/", 1)[-1].endswith(".so"):
             native_inventory.observe(
-                logical_path=logical_path,
-                compressed_size=compressed_size,
-                uncompressed_size=uncompressed_size,
+                identity=NativeArchiveIdentity(
+                    physical_index=physical_index,
+                    central_directory_offset=position,
+                    local_header_offset=local_header_offset,
+                    compression_method=compression_method,
+                    general_purpose_flags=flags,
+                    crc32=crc32,
+                    compressed_size=compressed_size,
+                    uncompressed_size=uncompressed_size,
+                    logical_path=logical_path,
+                ),
             )
 
         position = next_position

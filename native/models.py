@@ -42,6 +42,80 @@ class NativeIntegrationPolicy:
 DEFAULT_NATIVE_INTEGRATION_POLICY = NativeIntegrationPolicy()
 
 
+_ZIP_UINT16_MAX = (1 << 16) - 1
+_ZIP_UINT32_MAX = (1 << 32) - 1
+_ZIP_UINT64_MAX = (1 << 64) - 1
+
+
+def _validate_zip_integer(field_name: str, value: int, maximum: int) -> None:
+    if type(value) is not int or value < 0 or value > maximum:
+        raise ValueError(
+            f"{field_name} must be an integer from 0 through {maximum}."
+        )
+
+
+def _validate_logical_archive_path(logical_path: str) -> None:
+    if type(logical_path) is not str or not logical_path or "\x00" in logical_path:
+        raise ValueError("logical_path must be a non-empty normalized string.")
+    if (
+        "\\" in logical_path
+        or logical_path.startswith("/")
+        or (
+            len(logical_path) >= 2
+            and logical_path[0].isalpha()
+            and logical_path[1] == ":"
+        )
+    ):
+        raise ValueError("logical_path must use normalized relative ZIP separators.")
+    parts = logical_path.split("/")
+    if any(
+        part in {"", ".", ".."} or unicodedata.normalize("NFC", part) != part
+        for part in parts
+    ):
+        raise ValueError("logical_path must be a normalized safe archive path.")
+
+
+@dataclass(frozen=True)
+class NativeArchiveIdentity:
+    """Internal identity of one accepted physical Central Directory record.
+
+    CRC32 is retained as an archive integrity invariant for later streaming
+    verification. It is not a cryptographic identity proof.
+    """
+
+    physical_index: int
+    central_directory_offset: int
+    local_header_offset: int
+    compression_method: int
+    general_purpose_flags: int
+    crc32: int
+    compressed_size: int
+    uncompressed_size: int
+    logical_path: str
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "physical_index",
+            "central_directory_offset",
+            "local_header_offset",
+            "compressed_size",
+            "uncompressed_size",
+        ):
+            _validate_zip_integer(field_name, getattr(self, field_name), _ZIP_UINT64_MAX)
+        _validate_zip_integer(
+            "compression_method",
+            self.compression_method,
+            _ZIP_UINT16_MAX,
+        )
+        _validate_zip_integer(
+            "general_purpose_flags",
+            self.general_purpose_flags,
+            _ZIP_UINT16_MAX,
+        )
+        _validate_zip_integer("crc32", self.crc32, _ZIP_UINT32_MAX)
+        _validate_logical_archive_path(self.logical_path)
+
+
 def native_logical_key(logical_path: str) -> str:
     """Return a deterministic comparison key for a safe logical APK path."""
 
@@ -75,6 +149,28 @@ class NativeArchiveEntry:
     abi: str
     compressed_size: int
     uncompressed_size: int
+    identity: NativeArchiveIdentity
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.identity, NativeArchiveIdentity):
+            raise ValueError("identity must be a NativeArchiveIdentity.")
+        _validate_logical_archive_path(self.logical_path)
+        _validate_zip_integer(
+            "compressed_size",
+            self.compressed_size,
+            _ZIP_UINT64_MAX,
+        )
+        _validate_zip_integer(
+            "uncompressed_size",
+            self.uncompressed_size,
+            _ZIP_UINT64_MAX,
+        )
+        if self.identity.logical_path != self.logical_path:
+            raise ValueError("identity logical_path must match the archive entry.")
+        if self.identity.compressed_size != self.compressed_size:
+            raise ValueError("identity compressed_size must match the archive entry.")
+        if self.identity.uncompressed_size != self.uncompressed_size:
+            raise ValueError("identity uncompressed_size must match the archive entry.")
 
 
 @dataclass(frozen=True)

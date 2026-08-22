@@ -29,6 +29,7 @@ from ramo.native.models import (
     ElfSymbolStatus,
     FlutterPackagingMetadata,
     NativeArchiveEntry,
+    NativeArchiveIdentity,
     NativeArchiveInventory,
     NativeBinaryAnalysis,
     NativeIntegrationPolicy,
@@ -47,6 +48,17 @@ def archive_entry(logical_path: str, *, size: int = 10, abi: str | None = None) 
         abi=abi_from_logical_path(logical_path) if abi is None else abi,
         compressed_size=size,
         uncompressed_size=size,
+        identity=NativeArchiveIdentity(
+            physical_index=0,
+            central_directory_offset=0,
+            local_header_offset=0,
+            compression_method=0,
+            general_purpose_flags=0,
+            crc32=0,
+            compressed_size=size,
+            uncompressed_size=size,
+            logical_path=logical_path,
+        ),
     )
 
 

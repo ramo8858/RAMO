@@ -27,6 +27,7 @@ from ramo.native.models import (
     DEFAULT_NATIVE_INVENTORY_POLICY,
     MIB,
     NativeArchiveEntry,
+    NativeArchiveIdentity,
     NativeArchiveInventory,
     NativeInventoryPolicy,
 )
@@ -74,6 +75,17 @@ def archive_entry(
         abi=abi,
         compressed_size=size if compressed_size is None else compressed_size,
         uncompressed_size=size,
+        identity=NativeArchiveIdentity(
+            physical_index=0,
+            central_directory_offset=0,
+            local_header_offset=0,
+            compression_method=0,
+            general_purpose_flags=0,
+            crc32=0,
+            compressed_size=size if compressed_size is None else compressed_size,
+            uncompressed_size=size,
+            logical_path=logical_path,
+        ),
     )
 
 

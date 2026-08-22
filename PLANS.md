@@ -2,73 +2,76 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 6B6 Identity-1B - Production Authoritative APK Snapshot Migration
+## Active plan: Milestone 6B6 Identity-2 - Authoritative Native Physical ZIP Identity
 
 ### Goal
 
-Wire the accepted Identity-1A snapshot primitive into the production scanner lifecycle. Every scan creates its private workspace before full ZIP preflight, captures the host APK once as `input/source.apk`, and uses only that authoritative snapshot for preflight, byte metadata, and external-tool input while preserving the original path and filename as presentation identity.
+Retain immutable physical ZIP identity for every Native entry accepted into the bounded authoritative inventory. Identity comes directly from the existing physical Central Directory walk over the RAMO-owned APK snapshot and remains internal until a later task performs physically bound payload materialization.
 
 ### In scope
 
-- Baseline `155a28fda5d41eddf53b762e53ec520e761a4bf4` contains the accepted failure-atomic Identity-1A snapshot helper and owned workspace input directory.
-- Move only the scanner byte trust flow onto that accepted primitive.
-- Preserve all existing layout, orchestration, rule, report-schema, SourceHealth, and Native behavior.
+- Baseline `2e46d5b90a6c6db87fccac0a5c7ee0feefbc7fbe` contains the accepted production authoritative APK snapshot flow.
+- Add one frozen internal identity model and bind it to retained `NativeArchiveEntry` values during the existing physical Central Directory traversal.
+- Retain zero-based physical index, absolute Central Directory header offset, ZIP64-resolved local-header offset and sizes, flags, method, CRC32, and normalized logical path.
+- Preserve Native inventory limits, reconciliation, Flutter packaging, coordinator, SourceHealth, report schema, and scanner behavior.
 
 ### Out of scope
 
-- Native ZIP-entry materialization, physical entry identity, coordinator production hookup, ELF, hardening, Flutter, ABI, or ownership changes.
-- SourceHealth, rules, findings, report models/schema, reporters, CLI, PathPrivacy implementation, or runtime-containment changes.
-- A host/snapshot comparison hash, source immutability claim, dependencies, real/private APKs, real external tools, network access, staging, commits, or Kali acceptance.
+- Native payload materialization, decoder selection/cross-checking, per-entry cryptographic hashing, or production ELF/coordinator hookup.
+- SourceHealth, rules, findings, report models/schema, reporters, scanner, CLI, reconciliation semantics, Flutter semantics, hardening, or ELF parser changes.
+- Physical filesystem or snapshot paths, raw filename bytes outside ingestion, dependencies, real/private APKs, external tools, network access, staging, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Identity-1A provides `capture_apk_snapshot()` and `ScanWorkspace.input_dir` but has no production caller.
-- Production currently performs preflight, size, MD5, SHA-256, JADX, and Apktool against the original host path before or after late workspace creation.
-- Existing workspace privacy mapping safely collapses private files under the workspace root to `workspace-artifact` in public output.
+- The existing physical walker already owns Central Directory order, raw header offsets, decoded safe logical paths, fixed fields, and ZIP64-expanded sizes.
+- The existing accumulator retains only logical path, filename, ABI, and sizes, so later work cannot select one exact physical record safely.
+- `zipfile.ZipInfo` remains a validation/transport view and must not become the source of authoritative physical identity.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Scanner | `scanner.py` | Create the workspace before capture/preflight and route every byte-dependent operation to `input/source.apk`. |
-| Focused tests | `tests/test_apk_snapshot_production_6b6i1b.py` | Prove production order, source separation, failure cleanup, presentation identity, privacy, hashes, and unchanged Native scope. |
-| Regression update/docs | `tests/test_apk_snapshot_identity_6b6i1a.py`, `PLANS.md` | Replace obsolete zero-production-hookup assertions and document the accepted Identity-1B trust flow. |
+| Internal model | `native/models.py` | Add a frozen, validated physical identity and bind it exactly to its `NativeArchiveEntry`. |
+| Ingestion | `core/ingestion.py` | Retain physical header values during the existing walk, including ZIP64-resolved local offset and sizes. |
+| Focused tests | `tests/test_native_physical_identity_6b6i2.py` | Prove model validation, physical order/offsets, ZIP64, collision/truncation behavior, privacy, and unchanged downstream scope. |
+| Compatibility/docs | Existing focused Native/Flutter/coordinator tests and `PLANS.md` | Supply internal fixture identities and document the Identity-2 trust boundary without changing behavior. |
 
 ### Security and privacy assumptions
 
-- The host path and APK bytes remain untrusted; the accepted descriptor-bound capture gate is the only production read of the host input.
-- After capture, the workspace snapshot is authoritative for full preflight, size, hashes, and tool input.
-- The original expanded path and filename are retained only for public identity, labels, privacy mapping, and compatible report names.
-- The migration does not claim that the externally writable source was immutable during capture.
+- All ZIP fields remain untrusted until the full preflight succeeds; failed preflight results never expose a retained inventory.
+- Physical identity contains archive-relative metadata only: no `Path`, filesystem path, snapshot path, or raw filename bytes.
+- Logical path plus size is explicitly insufficient byte identity; later selection must bind to the retained physical record.
+- CRC32 is an archive integrity invariant that later streaming may verify, not cryptographic identity or attacker-resistant proof.
 
 ### Design decisions
 
-- Capture exactly once to `workspace.input_dir / "source.apk"`, passing `preflight_limits.max_apk_size_bytes` to the accepted helper.
-- Bind workspace privacy before any snapshot path can enter output or captured tool commands.
-- Call full preflight only on the snapshot, then compute size, MD5, and SHA-256 only from the snapshot.
-- Pass the snapshot path to JADX and every Apktool command record, including skipped runs.
-- Do not resolve, stat, open, hash, or otherwise revalidate the original path after successful capture; presentation uses already-captured lexical values only.
+- Use a dedicated frozen `NativeArchiveIdentity` held in exactly one new `NativeArchiveEntry` field.
+- Define physical index as the zero-based ordinal of every physical Central Directory record, including non-Native entries.
+- Record Central Directory offset from the current walker position and fixed-header method, flags, and CRC directly from that same record.
+- Expand ZIP64 uncompressed size, compressed size, and local-header offset from the record's own ZIP64 extra field before constructing identity.
+- Reject invalid integer types/ranges in the model, including bool-as-int, negative values, out-of-width CRC/method/flags, and values beyond ZIP64 unsigned widths.
+- Do not add another archive traversal or use `ZipInfo` to reconstruct identity.
 
 ### Verification
 
-- Focused synthetic tests cover exact call order, paths, original-path non-reopening, failure gates and cleanup, byte metadata, report identity, output filenames, and console/JSON/HTML/TXT command privacy.
-- Run Identity-1A, ingestion, workspace, scanner-preflight, path-privacy, resource-limit, runtime-containment, Native inventory, and Native coordinator regressions, followed by full Windows unittest discovery.
+- Focused synthetic tests cover frozen validation, exact physical fields/order, ZIP64 resolution, path/collision failures, truncation, Flutter/reconciliation preservation, privacy, and prohibited-scope checks.
+- Run ingestion, Native inventory, Flutter packaging, Native coordinator, snapshot Identity-1A/1B, scanner-preflight, and path-privacy regressions, followed by full Windows unittest discovery.
 - Run `python -m compileall -q .`, `git diff --check`, complete diff review, and cached/status checks.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- External tools receive the private snapshot path internally; public rendering depends on the existing bound workspace privacy mapping and must remain regression-tested.
-- The snapshot counts toward existing workspace resource limits, preserving current audit behavior but reducing output headroom by the bounded APK size.
-- Reverting the scanner migration, focused tests, obsolete assertions, and plan update restores the Identity-1A foundation with no production caller.
+- A field-index mistake could bind incorrect physical metadata; focused fixtures independently decode Central Directory bytes and assert every retained value.
+- ZIP64 extra fields are conditional and ordered; malformed/missing required values continue to fail preflight rather than retaining placeholders.
+- Reverting the model field, walker retention, focused fixture compatibility, and plan update restores the Identity-1B baseline without changing public data.
 
 ### Done criteria
 
-- Production order is workspace/privacy binding, capture, snapshot preflight, snapshot size/hashes, JADX/Apktool, existing analysis/reporting, then workspace cleanup.
-- No byte-dependent operation after capture uses or reopens the original host path.
-- Public `apk_path`, `apk_name`, output names, console labels, and schema remain compatible while private `source.apk` paths never leak.
-- Capture/preflight failures block tools and analyzers and remove the owned workspace.
-- Native models, coordinator call graph, ELF, SourceHealth, rules, reports, and CLI remain unchanged.
+- Every retained authoritative Native entry contains exact validated physical identity from its accepted Central Directory record.
+- Zero-based indexes and absolute Central Directory offsets remain physical-order values even when logical entries sort differently.
+- ZIP64 placeholders are never retained where resolved values are required.
+- Native retention/completeness, reconciliation, Flutter, coordinator, ELF, SourceHealth, scanner, and public schema semantics remain unchanged.
+- No materialization, decoder cross-check, per-entry hash, or public physical metadata is introduced.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal
