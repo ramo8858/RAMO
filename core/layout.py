@@ -67,7 +67,7 @@ def collect_layout(jadx_dir: Optional[Path], apktool_dir: Optional[Path]) -> Dec
             layout.resources_root = str(apktool_dir)
         resource_roots.append(apktool_dir / "res")
         asset_roots.append(apktool_dir / "assets")
-        native_roots.append(apktool_dir / "lib")
+        native_roots.append(apktool_dir)
         for file_path in all_files_under(apktool_dir):
             if file_path.suffix == ".smali" and "smali" in file_path.parts:
                 layout.smali_files.append(str(file_path))

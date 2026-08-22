@@ -478,8 +478,16 @@ class PublicReportBoundaryTests(unittest.TestCase):
                     output_tail=[f"tool cwd was {workspace}"],
                 )
 
-            def fake_analyze(report, layout, out, *, max_evidence):
+            def fake_analyze(
+                report,
+                layout,
+                out,
+                *,
+                max_evidence,
+                native_inventory=None,
+            ):
                 del max_evidence
+                self.assertIsNotNone(native_inventory)
                 physical_source = layout.java_files[0]
                 observed_physical_paths.append(physical_source)
                 self.assertEqual(Path(physical_source).read_text(encoding="utf-8"), "class Foo {}")

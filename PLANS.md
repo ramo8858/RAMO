@@ -2,86 +2,75 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 5A.3F4 - SafetyNet Absence-Inference Correction and Final NOTE Migration
+## Active plan: Milestone 6B1 - Bounded Native Archive Inventory and Truthful Native SourceHealth
 
 ### Goal
 
-Correct the SafetyNet absence-as-proof defect and migrate `V8-SAFETYNET-LEGACY` through the accepted structured `RuleNote` architecture, yielding exactly one registry-ordered `CheckResult` for all forty-three registered rules without claiming Play Integrity absence or migration completeness from regex non-detection.
+Derive a bounded, authoritative internal Native-library inventory during Safe APK Preflight's validated physical Central Directory walk, reconcile it with audited JADX/Apktool output, and make `native_binary`/`native_strings` SourceHealth distinguish a proven empty source set from unavailable or incomplete Native coverage.
 
 ### In scope
 
-- **5A.1 completed at `74fc47a`:** CheckResult, decision validation, 43 stable identities, report-aware Finding linkage, and additive check reporting.
-- **5A.2 completed at `d691a41`:** source-health state aggregation and propagation.
-- **5A.3A completed:** accepted read-only 43-rule decision-contract audit.
-- **5A.3B completed at `35474b4`:** central finalization for four representative rules and the selected-evidence storage correction.
-- **5A.3C completed at `8271c8a`:** migrate exactly six V2 and six V3 rules using existing Findings as positive evidence and UNKNOWN-only heuristic negatives.
-- **5A.3D completed at `6035538`:** migrate four V4 and six V5 code/artifact rules, and correct the HostnameVerifier cross-file fallback state bug.
-- **5A.3E completed at `34113d9`:** migrate six V6 rules; correct Raw SQL group reuse and WebView JavaScript receiver/overconfirmation behavior.
-- **5A.3F-A completed:** accepted read-only final contract audit for the remaining eleven rules.
-- **5A.3F1 completed at `c72aff4`:** migrate V2-ALLOW-BACKUP and V6-CUSTOM-URL-SCHEMES conservatively.
-- **5A.3F2 completed at `15be3a8`:** migrate the three remaining V5 NSC Finding rules conservatively.
-- **5A.3F3 completed at `80ba849`:** add structured RuleNote linkage and migrate V7-WEAK-OBFUSCATION-HEURISTIC, V8-ROOT-DETECTION, V8-ANTI-DEBUG, V8-INTEGRITY-CHECKS, and V8-EMULATOR-DETECTION.
-- **5A.3F4 implemented / pending acceptance:** correct SafetyNet absence inference and migrate the final NOTE rule.
+- **Milestone 5A accepted at `a68cc09`:** all 43 rule decisions use the accepted Finding/RuleNote contracts and registry-ordered finalization.
+- **Milestone 6A completed and accepted:** read-only Native/Flutter static-analysis architecture audit.
+- **Milestone 6B1 implemented with collision review correction / pending acceptance:** bounded authoritative Native inventory, extraction reconciliation, and truthful Native SourceHealth.
+- Keep later batches separate: 6B2 bounded ELF parser foundation; 6B3 ELF metadata/dependencies; 6B4 hardening semantics; 6B5 Flutter packaging identification; 6B6 Native/Flutter integration; 6B7 reporting/evaluation.
 
 ### Out of scope
 
-- Any SafetyNet or Play Integrity detector-pattern expansion, dependency analysis, callgraph analysis, reachability, API ownership, version resolution, or migration-completeness inference.
-- Full Manifest-effective, NSC-effective, Native, Flutter, Raw SQL dataflow, or WebView reachability semantics.
-- Manifest defaults and full Network Security Config inheritance/effective-policy resolution remain a later semantic-quality milestone.
-- ELF parsing, Flutter AOT analysis, or changing `libapp.so`/`libflutter.so` ownership/filter policy.
-- Schema-version or exit-code changes, dependencies, real/private APKs, external tool execution, network access, commits, or Kali acceptance.
+- ELF payload parsing, headers, dependencies, symbols, hardening, Build IDs, or binary provenance redesign.
+- Flutter packaging or Dart AOT semantics, Native/Flutter rules, CVE correlation, or SBOM/version inference.
+- Changes to current printable-string extraction, Native ownership filtering (including `libapp.so`/`libflutter.so`), rule contracts, public report schemas, CLI behavior, runtime containment, Manifest, or NSC semantics.
+- Dependencies, real/private APKs, external Android/Native tool execution, network access, commits, or Kali acceptance.
 
 ### Current evidence
 
-- Baseline `80ba849` is accepted with 384/384 Kali tests.
-- The finalizer is terminal, registry-aware, and covers thirty-seven FINDING plus five NOTE rules.
-- `V8-SAFETYNET-LEGACY` is the sole remaining rule and incorrectly gates its legacy observation on Play Integrity regex non-detection.
+- Baseline `a68cc09ff80387c138c37d893bfae91bdfe253f2` is the accepted 5A implementation with 396/396 Kali tests.
+- Milestone 6A established that extraction output cannot prove archive absence and that structured ELF/Flutter support remains unimplemented.
+- Safe APK Preflight already owns the authoritative physical Central Directory walk and archive-safety gates.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Rule/registry | `rules/v8_resilience.py`, `rules/registry.py` | Emit SafetyNet whenever its existing patterns hit, treat Play Integrity hits only as positive co-presence context, and remove the invalid absence claim from metadata and legacy output. |
-| Finalization | `core/rule_finalization.py` | Add the final NOTE contract with exact JADX/Apktool source semantics, producing 43/43 registry-ordered results. |
-| Tests/docs | Focused 5A.3F4 tests, boundary-only regression updates, `PLANS.md` | Prove detector semantics, positive/zero/degraded decisions, privacy, atomicity, terminality, 43/43 coverage, and preservation of all prior contracts. |
+| Preflight/inventory | `core/ingestion.py`, `native/models.py` | Capture truthful totals and at most 128 entries / 512 MiB of safe `.so` metadata during the existing physical walk without payload reads or new rejection gates. |
+| Reconciliation/health | `native/inventory.py`, `core/layout.py`, `orchestration.py`, `scanner.py` | Map audited Apktool/JADX candidates by logical path, validate size, bound legacy string inputs, and emit symbolic Native health events. |
+| Tests/docs | Focused 6B1 tests, scanner privacy fixture, `PLANS.md` | Prove inventory, limits, reconciliation, empty/present health semantics, security invariants, and unchanged 43-rule positive/negative contracts. |
 
 ### Security and privacy assumptions
 
-- APK-derived content remains untrusted and is never executed; this batch uses synthetic Manifest/NSC model fixtures and temporary synthetic source files only.
+- APK-derived content remains untrusted and is never executed; tests use synthetic ZIP/APK fixtures and temporary synthetic extracted files only.
 - Windows remains the authoring/test host, while Kali remains the sole scanner execution and acceptance environment.
-- The accepted RuleNote schema and PathPrivacy-to-SensitiveRedactor boundary remain unchanged; SafetyNet summaries contain only bounded positive observations and no structured evidence.
+- Inventory entry lists remain internal; public health notes use bounded symbolic, path-neutral language and current privacy/redaction boundaries remain unchanged.
 - No third-party dependency, network access, private data, real APK, external Android tool, or commit is needed.
 
 ### Design decisions
 
-- Finalize only after V2-V8 legacy rule groups have finished appending Findings and notes.
-- RuleNote creation uses the actual registry and fails closed for unknown or FINDING-kind IDs; no note-prefix parsing is authoritative.
-- A central context helper records one structured RuleNote and the exact existing legacy note once.
-- Contracts cover all forty-three registry identities after adding only `V8-SAFETYNET-LEGACY`.
-- Positive same-rule RuleNotes produce REVIEW/Medium/note-present even with degraded sources; zero notes never prove defensive absence and follow the requested UNKNOWN/ERROR source precedence.
-- Available sources include only exact required sources with COMPLETE state.
-- Registry-aware validation forbids mixed Finding/RuleNote linkage and checks exact same-rule observation counts atomically.
-- The finalizer remains terminal, atomic, validates both observation kinds according to registry kind, and preserves registry order.
-- Legacy notes remain the sole human-facing NOTE rendering; structured RuleNotes are additive to sanitized public JSON only.
+- The physical Central Directory remains authoritative; `ZipFile.infolist()` remains only the existing safety-validation path, not a Native inventory source.
+- Count and declared-byte totals continue for every safe `.so` after retention truncates; production retention is physical-order deterministic and O(128) metadata.
+- ABI is known only for exact case-sensitive `lib/<abi>/<filename>.so`; all other safe `.so` paths use `unknown`.
+- Apktool maps relative to its audited output root; JADX maps only relative to its known `resources` root. Exact size-consistent Apktool output wins over JADX, and conflicts degrade coverage.
+- A complete authoritative zero-entry set completes both Native source IDs only for the empty set. Present entries keep `native_binary` unsupported while `native_strings` reflects reconciliation, filtering, and the unchanged 20 MiB/file extractor.
+- `Coverage.native_libs` uses the authoritative APK count; no inventory array or source ID is added publicly.
 
 ### Verification
 
-- Focused tests cover RuleNote immutability, bounded validation/storage, legacy compatibility, privacy/redaction, exact registry-kind linkage, source-state precedence, all five actual positive/zero-note contracts, SafetyNet exclusion, and terminal finalization.
-- Required Windows checks use Python 3.14 with isolated bytecode output, focused tests, named regression modules, full discovery, `git diff --check`, and complete diff/status inspection.
+- Focused tests cover physical-walk classification and bounds, late unsafe entries, reconciliation, deterministic duplicate selection, mismatches, empty/present/filtered/missing/oversized/unreadable states, authoritative coverage count, and the three Native-consuming rule contracts.
+- Required Windows checks use Python 3.14 with isolated bytecode output, focused tests, named security/source/5A regressions, full discovery, `git diff --check`, and complete diff/status inspection.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- A SafetyNet regex hit proves only that legacy SafetyNet text was observed; Play Integrity co-presence does not establish effective migration.
-- Regex non-detection remains semantically insufficient to prove either API family absent from complete application semantics.
-- Manifest effective semantics, NSC effective policy, Native/Flutter structured analysis, and stronger negative proofs remain deferred.
+- Truncated inventory, missing/mismatched extraction, ownership filtering, oversized files, and read errors must keep Native string coverage degraded so zero-hit rules cannot become safer.
+- Same-size reconciliation is not content identity; hashing and ELF metadata are deliberately deferred.
+- Printable-string ordinal remains in `Evidence.line_no` until the later binary-provenance batch.
+- Structured ELF and Flutter support remain deferred to 6B2-6B7.
 
 ### Done criteria
 
-- Exactly one registry-ordered CheckResult exists for each of all forty-three registered rules; no unmigrated IDs remain.
-- Finalization is terminal and validates final same-rule Finding or RuleNote counts according to registry kind before reporting.
-- SafetyNet positives use REVIEW/Medium with exact note_count; complete zero-note results use UNKNOWN/Medium and degraded coverage follows the accepted symbolic precedence.
-- Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
+- Safe APK Preflight derives truthful bounded Native inventory without payload reads or weakened archive rejection behavior.
+- Reconciliation admits only size-consistent authoritative matches and bounds legacy Native-string inputs to the retained policy.
+- Proven empty Native sets complete both Native sources; all present, truncated, filtered, missing, mismatched, oversized, or unreadable cases aggregate truthfully.
+- All 43 rule contracts and positive semantics remain unchanged; focused and full Windows tests pass and Kali acceptance remains pending user-provided output.
 
 ## Goal
 

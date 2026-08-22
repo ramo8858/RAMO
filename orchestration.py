@@ -22,6 +22,11 @@ from ramo.parsers.manifest import parse_manifest
 from ramo.parsers.network_security import parse_network_security
 from ramo.core.context import AnalysisContext
 from ramo.core.rule_finalization import finalize_migrated_rule_results
+from ramo.native.inventory import (
+    apply_native_inventory_health,
+    reconcile_native_inventory,
+)
+from ramo.native.models import NativeArchiveInventory
 from ramo.search.binary import inspect_binary_sources
 from ramo.search.text import inspect_text_sources
 from ramo.rules.v2_storage import run_v2_storage_rules
@@ -33,14 +38,22 @@ from ramo.rules.v7_code_quality import run_v7_code_quality_rules
 from ramo.rules.v8_resilience import run_v8_resilience_rules
 
 
-def populate_coverage(report: ReportModel, layout: DecompiledLayout) -> None:
+def populate_coverage(
+    report: ReportModel,
+    layout: DecompiledLayout,
+    native_inventory: NativeArchiveInventory | None = None,
+) -> None:
     report.coverage = Coverage(
         java_files=len(layout.java_files),
         kotlin_files=len(layout.kotlin_files),
         smali_files=len(layout.smali_files),
         xml_files=len(layout.xml_files),
         asset_text_files=len(layout.asset_text_files),
-        native_libs=len(layout.native_libs),
+        native_libs=(
+            native_inventory.total_native_count
+            if native_inventory is not None
+            else len(layout.native_libs)
+        ),
     )
 
 
@@ -200,9 +213,17 @@ def record_structured_source_health(ctx: AnalysisContext) -> None:
         )
 
 
-def record_file_source_health(ctx: AnalysisContext) -> None:
+def record_file_source_health(
+    ctx: AnalysisContext,
+    native_inventory: NativeArchiveInventory | None = None,
+) -> None:
     """Record current bounded text and Native coverage without changing detectors."""
     inspect_text_sources(ctx.all_text_app_files, ctx.source_health)
+    if native_inventory is not None:
+        reconciliation = reconcile_native_inventory(native_inventory, ctx.layout)
+        apply_native_inventory_health(ctx, native_inventory, reconciliation)
+        return
+
     inspect_binary_sources(ctx.native_app_files, ctx.source_health)
 
     included_native = set(ctx.native_app_files)
@@ -230,8 +251,15 @@ def record_file_source_health(ctx: AnalysisContext) -> None:
             )
 
 
-def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *, max_evidence: int) -> None:
-    populate_coverage(report, layout)
+def analyze_layout(
+    report: ReportModel,
+    layout: DecompiledLayout,
+    out: Output,
+    *,
+    max_evidence: int,
+    native_inventory: NativeArchiveInventory | None = None,
+) -> None:
+    populate_coverage(report, layout, native_inventory)
 
     if not layout.manifest_path:
         report.partial_scan = True
@@ -257,7 +285,7 @@ def analyze_layout(report: ReportModel, layout: DecompiledLayout, out: Output, *
     ctx = AnalysisContext(report, layout, out, max_evidence=max_evidence)
     record_tool_source_health(ctx)
     record_structured_source_health(ctx)
-    record_file_source_health(ctx)
+    record_file_source_health(ctx, native_inventory)
     if report.coverage.smali_files == 0:
         ctx.add_warning("No Smali files were available for analysis. Resilience coverage may be partial.")
         report.partial_scan = True

@@ -17,9 +17,18 @@ import stat
 import struct
 import unicodedata
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Optional
+
+from ramo.native.models import (
+    DEFAULT_NATIVE_INVENTORY_POLICY,
+    EMPTY_NATIVE_ARCHIVE_INVENTORY,
+    NativeArchiveEntry,
+    NativeArchiveInventory,
+    NativeInventoryPolicy,
+    abi_from_logical_path,
+)
 
 
 GIB = 1024 * 1024 * 1024
@@ -59,6 +68,7 @@ class ApkPreflightResult:
     message: str
     entry_count: int = 0
     declared_uncompressed_bytes: int = 0
+    native_inventory: NativeArchiveInventory = EMPTY_NATIVE_ARCHIVE_INVENTORY
 
 
 class ApkPreflightError(ValueError):
@@ -99,6 +109,7 @@ _ZIP64_EOCD_SIGNATURE = b"PK\x06\x06"
 _ZIP64_EOCD_MIN_REMAINDER_SIZE = _ZIP64_EOCD.size - 12
 _CENTRAL_DIRECTORY_FILE_HEADER = struct.Struct("<4s6H3L5H2L")
 _CENTRAL_DIRECTORY_FILE_HEADER_SIGNATURE = b"PK\x01\x02"
+_ZIP64_EXTRA_FIELD_ID = 0x0001
 _LOCAL_FILE_HEADER = struct.Struct("<IHHHHHIIIHH")
 _LOCAL_FILE_HEADER_SIGNATURE = 0x04034B50
 _ENCRYPTED_FLAG = 0x0001
@@ -312,75 +323,57 @@ def _read_declared_zip_entry_count(
     return metadata.declared_entry_count, None
 
 
-def _count_central_directory_records(
-    archive_handle: BinaryIO,
-    metadata: _ZipEndMetadata,
-    *,
-    max_entry_count: int,
-) -> tuple[Optional[int], Optional[ApkPreflightResult]]:
-    """Count physical Central Directory file headers without materializing them."""
+@dataclass
+class _NativeInventoryAccumulator:
+    policy: NativeInventoryPolicy
+    total_native_count: int = 0
+    total_declared_native_bytes: int = 0
+    retained_declared_native_bytes: int = 0
+    retained_entries: list[NativeArchiveEntry] = field(default_factory=list)
 
-    position = metadata.central_directory_offset
-    central_directory_end = metadata.end_metadata_offset
-    physical_count = 0
+    def observe(
+        self,
+        *,
+        logical_path: str,
+        compressed_size: int,
+        uncompressed_size: int,
+    ) -> None:
+        self.total_native_count += 1
+        self.total_declared_native_bytes += uncompressed_size
+        if len(self.retained_entries) >= self.policy.max_retained_entries:
+            return
+        if (
+            self.retained_declared_native_bytes + uncompressed_size
+            > self.policy.max_retained_declared_bytes
+        ):
+            return
+        filename = logical_path.rsplit("/", 1)[-1]
+        self.retained_entries.append(NativeArchiveEntry(
+            logical_path=logical_path,
+            filename=filename,
+            abi=abi_from_logical_path(logical_path),
+            compressed_size=compressed_size,
+            uncompressed_size=uncompressed_size,
+        ))
+        self.retained_declared_native_bytes += uncompressed_size
 
-    while position < central_directory_end:
-        fixed_header_end = position + _CENTRAL_DIRECTORY_FILE_HEADER.size
-        if fixed_header_end > central_directory_end:
-            return None, _invalid_zip_end_metadata()
-
-        archive_handle.seek(position)
-        raw_header = archive_handle.read(_CENTRAL_DIRECTORY_FILE_HEADER.size)
-        if len(raw_header) != _CENTRAL_DIRECTORY_FILE_HEADER.size:
-            return None, _invalid_zip_end_metadata()
-        fields = _CENTRAL_DIRECTORY_FILE_HEADER.unpack(raw_header)
-        if fields[0] != _CENTRAL_DIRECTORY_FILE_HEADER_SIGNATURE:
-            return None, _invalid_zip_end_metadata()
-
-        filename_length = fields[10]
-        extra_length = fields[11]
-        comment_length = fields[12]
-        disk_start = fields[13]
-        if disk_start != 0:
-            return None, _invalid_zip_end_metadata()
-
-        next_position = (
-            fixed_header_end + filename_length + extra_length + comment_length
+    def build(self) -> NativeArchiveInventory:
+        return NativeArchiveInventory(
+            total_native_count=self.total_native_count,
+            total_declared_native_bytes=self.total_declared_native_bytes,
+            retained_entries=tuple(self.retained_entries),
+            entry_limit_exceeded=(
+                self.total_native_count > self.policy.max_retained_entries
+            ),
+            byte_limit_exceeded=(
+                self.total_declared_native_bytes
+                > self.policy.max_retained_declared_bytes
+            ),
         )
-        if next_position > central_directory_end:
-            return None, _invalid_zip_end_metadata()
-
-        physical_count += 1
-        if physical_count > metadata.declared_entry_count:
-            return None, _failure(
-                "invalid-zip",
-                "The physical ZIP directory count conflicts with end metadata.",
-            )
-        if physical_count > max_entry_count:
-            return None, _failure(
-                "entry-count-limit",
-                "The APK exceeds the configured ZIP entry-count limit.",
-            )
-        position = next_position
-
-    if position != central_directory_end:
-        return None, _invalid_zip_end_metadata()
-    if physical_count != metadata.declared_entry_count:
-        return None, _failure(
-            "invalid-zip",
-            "The physical ZIP directory count conflicts with end metadata.",
-        )
-    return physical_count, None
 
 
-def normalize_archive_entry_path(name: str) -> str:
-    """Return a deterministic, case-insensitive collision key for a ZIP name.
-
-    Safety checks happen before removing redundant separators or ``.`` segments,
-    so normalization never turns an unsafe absolute or traversal path into an
-    accepted relative destination. Percent escapes and other application-level
-    encodings are intentionally not decoded.
-    """
+def _safe_logical_archive_path(name: str) -> str:
+    """Return a safe NFC logical path while preserving component case."""
 
     if not isinstance(name, str) or not name or "\x00" in name:
         raise UnsafeArchivePath("Archive entry name is empty or contains NUL.")
@@ -397,11 +390,178 @@ def normalize_archive_entry_path(name: str) -> str:
             raise UnsafeArchivePath("Archive entry path contains traversal.")
         if part in {"", "."}:
             continue
-        normalized_parts.append(unicodedata.normalize("NFC", part).casefold())
-
+        normalized_parts.append(unicodedata.normalize("NFC", part))
     if not normalized_parts:
         raise UnsafeArchivePath("Archive entry has no destination after normalization.")
     return "/".join(normalized_parts)
+
+
+def _zip64_central_sizes(
+    compressed_size: int,
+    uncompressed_size: int,
+    extra: bytes,
+) -> tuple[Optional[tuple[int, int]], Optional[ApkPreflightResult]]:
+    """Resolve ZIP64 Central Directory sizes without reading entry payloads."""
+
+    needs_compressed = compressed_size == _ZIP64_SENTINEL_32
+    needs_uncompressed = uncompressed_size == _ZIP64_SENTINEL_32
+    if not needs_compressed and not needs_uncompressed:
+        return (compressed_size, uncompressed_size), None
+
+    cursor = 0
+    zip64_payload: bytes | None = None
+    while cursor < len(extra):
+        if len(extra) - cursor < 4:
+            return None, _invalid_zip_end_metadata()
+        field_id, field_size = struct.unpack_from("<HH", extra, cursor)
+        cursor += 4
+        field_end = cursor + field_size
+        if field_end > len(extra):
+            return None, _invalid_zip_end_metadata()
+        if field_id == _ZIP64_EXTRA_FIELD_ID:
+            zip64_payload = extra[cursor:field_end]
+            break
+        cursor = field_end
+    if zip64_payload is None:
+        return None, _invalid_zip_end_metadata()
+
+    value_cursor = 0
+
+    def read_value() -> int | None:
+        nonlocal value_cursor
+        if len(zip64_payload) - value_cursor < 8:
+            return None
+        value = struct.unpack_from("<Q", zip64_payload, value_cursor)[0]
+        value_cursor += 8
+        return value
+
+    resolved_uncompressed = uncompressed_size
+    resolved_compressed = compressed_size
+    if needs_uncompressed:
+        value = read_value()
+        if value is None:
+            return None, _invalid_zip_end_metadata()
+        resolved_uncompressed = value
+    if needs_compressed:
+        value = read_value()
+        if value is None:
+            return None, _invalid_zip_end_metadata()
+        resolved_compressed = value
+    return (resolved_compressed, resolved_uncompressed), None
+
+
+def _count_central_directory_records(
+    archive_handle: BinaryIO,
+    metadata: _ZipEndMetadata,
+    *,
+    max_entry_count: int,
+    native_policy: NativeInventoryPolicy,
+) -> tuple[Optional[int], NativeArchiveInventory, Optional[ApkPreflightResult]]:
+    """Validate physical directory headers and retain bounded Native metadata."""
+
+    position = metadata.central_directory_offset
+    central_directory_end = metadata.end_metadata_offset
+    physical_count = 0
+    native_inventory = _NativeInventoryAccumulator(native_policy)
+
+    while position < central_directory_end:
+        fixed_header_end = position + _CENTRAL_DIRECTORY_FILE_HEADER.size
+        if fixed_header_end > central_directory_end:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+
+        archive_handle.seek(position)
+        raw_header = archive_handle.read(_CENTRAL_DIRECTORY_FILE_HEADER.size)
+        if len(raw_header) != _CENTRAL_DIRECTORY_FILE_HEADER.size:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+        fields = _CENTRAL_DIRECTORY_FILE_HEADER.unpack(raw_header)
+        if fields[0] != _CENTRAL_DIRECTORY_FILE_HEADER_SIGNATURE:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+
+        flags = fields[3]
+        compressed_size = fields[8]
+        uncompressed_size = fields[9]
+        filename_length = fields[10]
+        extra_length = fields[11]
+        comment_length = fields[12]
+        disk_start = fields[13]
+        if disk_start != 0:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+
+        next_position = (
+            fixed_header_end + filename_length + extra_length + comment_length
+        )
+        if next_position > central_directory_end:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+
+        physical_count += 1
+        if physical_count > metadata.declared_entry_count:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _failure(
+                "invalid-zip",
+                "The physical ZIP directory count conflicts with end metadata.",
+            )
+        if physical_count > max_entry_count:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _failure(
+                "entry-count-limit",
+                "The APK exceeds the configured ZIP entry-count limit.",
+            )
+
+        archive_handle.seek(fixed_header_end)
+        filename_bytes = archive_handle.read(filename_length)
+        extra = archive_handle.read(extra_length)
+        if len(filename_bytes) != filename_length or len(extra) != extra_length:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+        filename_encoding = "utf-8" if flags & _UTF8_FILENAME_FLAG else "cp437"
+        try:
+            physical_name = filename_bytes.decode(filename_encoding, errors="strict")
+        except UnicodeDecodeError:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+        try:
+            logical_path = _safe_logical_archive_path(physical_name)
+        except UnsafeArchivePath:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _failure(
+                "unsafe-entry-path",
+                "The APK contains an unsafe archive entry path.",
+            )
+        sizes, size_failure = _zip64_central_sizes(
+            compressed_size,
+            uncompressed_size,
+            extra,
+        )
+        if size_failure is not None or sizes is None:
+            return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, size_failure
+        compressed_size, uncompressed_size = sizes
+
+        is_directory = physical_name.replace("\\", "/").endswith("/")
+        if not is_directory and logical_path.rsplit("/", 1)[-1].endswith(".so"):
+            native_inventory.observe(
+                logical_path=logical_path,
+                compressed_size=compressed_size,
+                uncompressed_size=uncompressed_size,
+            )
+
+        position = next_position
+
+    if position != central_directory_end:
+        return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _invalid_zip_end_metadata()
+    if physical_count != metadata.declared_entry_count:
+        return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, _failure(
+            "invalid-zip",
+            "The physical ZIP directory count conflicts with end metadata.",
+        )
+    return physical_count, native_inventory.build(), None
+
+
+def normalize_archive_entry_path(name: str) -> str:
+    """Return a deterministic, case-insensitive collision key for a ZIP name.
+
+    Safety checks happen before removing redundant separators or ``.`` segments,
+    so normalization never turns an unsafe absolute or traversal path into an
+    accepted relative destination. Percent escapes and other application-level
+    encodings are intentionally not decoded.
+    """
+
+    logical_path = _safe_logical_archive_path(name)
+    return "/".join(part.casefold() for part in logical_path.split("/"))
 
 
 def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -561,6 +721,7 @@ def preflight_apk(
     apk_path: Path,
     *,
     limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
+    native_policy: NativeInventoryPolicy = DEFAULT_NATIVE_INVENTORY_POLICY,
 ) -> ApkPreflightResult:
     """Validate APK/ZIP metadata without extracting or reading entry payloads."""
 
@@ -598,10 +759,11 @@ def preflight_apk(
                     "entry-count-limit",
                     "The APK exceeds the configured ZIP entry-count limit.",
                 )
-            physical_count, directory_failure = _count_central_directory_records(
+            physical_count, native_inventory, directory_failure = _count_central_directory_records(
                 archive_handle,
                 end_metadata,
                 max_entry_count=limits.max_entry_count,
+                native_policy=native_policy,
             )
         if directory_failure is not None:
             return directory_failure
@@ -686,6 +848,7 @@ def preflight_apk(
                 message="APK preflight passed.",
                 entry_count=len(entries),
                 declared_uncompressed_bytes=declared_total,
+                native_inventory=native_inventory,
             )
     except (EOFError, OSError, struct.error, zipfile.BadZipFile, zipfile.LargeZipFile):
         return _failure(

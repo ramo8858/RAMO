@@ -29,6 +29,10 @@ from ramo.core.ingestion import (
     ApkPreflightLimits,
     preflight_apk,
 )
+from ramo.native.models import (
+    DEFAULT_NATIVE_INVENTORY_POLICY,
+    NativeInventoryPolicy,
+)
 from ramo.core.layout import collect_layout
 from ramo.core.path_privacy import (
     PathPrivacy,
@@ -269,12 +273,17 @@ def scan_apk(
     max_evidence: int,
     skip_apktool: bool,
     preflight_limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
+    native_inventory_policy: NativeInventoryPolicy = DEFAULT_NATIVE_INVENTORY_POLICY,
     resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
     workspace_parent: Optional[Path] = None,
     runtime_containment: Optional[RuntimeContainmentBackend] = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
     apk_path = apk_path.expanduser()
-    preflight = preflight_apk(apk_path, limits=preflight_limits)
+    preflight = preflight_apk(
+        apk_path,
+        limits=preflight_limits,
+        native_policy=native_inventory_policy,
+    )
     if not preflight.ok:
         raise ApkPreflightError(preflight)
     apk_path = apk_path.resolve(strict=True)
@@ -407,7 +416,13 @@ def scan_apk(
             if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
                 raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
 
-            analyze_layout(report, layout, out, max_evidence=max_evidence)
+            analyze_layout(
+                report,
+                layout,
+                out,
+                max_evidence=max_evidence,
+                native_inventory=preflight.native_inventory,
+            )
 
             report.finished_at = str(datetime.now())
             report.duration_seconds = time.time() - start
