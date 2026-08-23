@@ -2,76 +2,76 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 6B6 Identity-2 - Authoritative Native Physical ZIP Identity
+## Active plan: Milestone 6B6 Identity-3 - Physically Bound Native Payload Materialization
 
 ### Goal
 
-Retain immutable physical ZIP identity for every Native entry accepted into the bounded authoritative inventory. Identity comes directly from the existing physical Central Directory walk over the RAMO-owned APK snapshot and remains internal until a later task performs physically bound payload materialization.
+Create an internal context-managed bridge from the RAMO-owned authoritative APK snapshot and retained `NativeArchiveIdentity` to one bounded private Native payload file whose same still-open descriptor is ready for later Identity-4 ELF parsing.
 
 ### In scope
 
-- Baseline `2e46d5b90a6c6db87fccac0a5c7ee0feefbc7fbe` contains the accepted production authoritative APK snapshot flow.
-- Add one frozen internal identity model and bind it to retained `NativeArchiveEntry` values during the existing physical Central Directory traversal.
-- Retain zero-based physical index, absolute Central Directory header offset, ZIP64-resolved local-header offset and sizes, flags, method, CRC32, and normalized logical path.
-- Preserve Native inventory limits, reconciliation, Flutter packaging, coordinator, SourceHealth, report schema, and scanner behavior.
+- Baseline `9d1128841ead39f84b271cdef6782d67f182effa` contains the accepted authoritative snapshot and frozen per-entry physical ZIP identity.
+- Select exactly `ZipFile.infolist()[identity.physical_index]`; never search or fall back by filename.
+- Independently verify the exact Central Directory record at `identity.central_directory_offset`, then cross-check every decoder metadata field against the retained identity.
+- Stream the decoded payload into a private exclusive RAMO-owned file, verify exact size and CRC32, rewind the same descriptor, and keep it open for the context lifetime.
 
 ### Out of scope
 
-- Native payload materialization, decoder selection/cross-checking, per-entry cryptographic hashing, or production ELF/coordinator hookup.
-- SourceHealth, rules, findings, report models/schema, reporters, scanner, CLI, reconciliation semantics, Flutter semantics, hardening, or ELF parser changes.
-- Physical filesystem or snapshot paths, raw filename bytes outside ingestion, dependencies, real/private APKs, external tools, network access, staging, commits, or Kali acceptance.
+- Scanner/orchestration/AnalysisContext integration, SourceHealth changes, production Native analysis, or production tool reordering.
+- ELF parsing from descriptors, ELF API/hardening changes, per-entry cryptographic hashing, CVE/version/build-mode inference, or external decompression.
+- Reconciliation or Flutter semantic changes, public/report fields, physical-path exposure, dependencies, real/private APKs, network, subprocesses, staging, commits, or Kali acceptance.
 
 ### Current evidence
 
-- The existing physical walker already owns Central Directory order, raw header offsets, decoded safe logical paths, fixed fields, and ZIP64-expanded sizes.
-- The existing accumulator retains only logical path, filename, ABI, and sizes, so later work cannot select one exact physical record safely.
-- `zipfile.ZipInfo` remains a validation/transport view and must not become the source of authoritative physical identity.
+- Identity-2 retains the exact zero-based physical ordinal, absolute Central Directory offset, local-header offset, method, flags, CRC32, sizes, and normalized logical path.
+- `ZipInfo` is available as a decoder transport, but its metadata must agree exactly with the retained identity before its stream is opened.
+- Current production still relies on external extraction for `native_strings`; the internal materializer has no production caller in this task.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Internal model | `native/models.py` | Add a frozen, validated physical identity and bind it exactly to its `NativeArchiveEntry`. |
-| Ingestion | `core/ingestion.py` | Retain physical header values during the existing walk, including ZIP64-resolved local offset and sizes. |
-| Focused tests | `tests/test_native_physical_identity_6b6i2.py` | Prove model validation, physical order/offsets, ZIP64, collision/truncation behavior, privacy, and unchanged downstream scope. |
-| Compatibility/docs | Existing focused Native/Flutter/coordinator tests and `PLANS.md` | Supply internal fixture identities and document the Identity-2 trust boundary without changing behavior. |
+| Primitive | `native/materialization.py` | Add exact physical-record/ZipInfo checks, bounded streaming, private exclusive output, and same-descriptor context lifetime. |
+| Focused tests | `tests/test_native_materialization_6b6i3.py` | Prove selection, mismatches, ZIP64, decoding, limits, CRC/size, destination safety, descriptor lifetime, cleanup, privacy, and scope. |
+| Plan | `PLANS.md` | Freeze Identity-3 behavior and document the later production ordering constraint, Identity-4 descriptor consumer, and 6B6B budgets. |
 
 ### Security and privacy assumptions
 
-- All ZIP fields remain untrusted until the full preflight succeeds; failed preflight results never expose a retained inventory.
-- Physical identity contains archive-relative metadata only: no `Path`, filesystem path, snapshot path, or raw filename bytes.
-- Logical path plus size is explicitly insufficient byte identity; later selection must bind to the retained physical record.
-- CRC32 is an archive integrity invariant that later streaming may verify, not cryptographic identity or attacker-resistant proof.
+- The supplied APK is already the RAMO-owned authoritative snapshot; Identity-3 never receives or opens the original host APK.
+- The retained identity remains authority. `ZipInfo` is transport only after exact physical-index, Central Directory, and metadata agreement.
+- Result state contains no `Path` or snapshot/materialized/destination path; the context privately owns cleanup.
+- CRC32 is explicitly verified as archive integrity only, never described as cryptographic identity.
 
 ### Design decisions
 
-- Use a dedicated frozen `NativeArchiveIdentity` held in exactly one new `NativeArchiveEntry` field.
-- Define physical index as the zero-based ordinal of every physical Central Directory record, including non-Native entries.
-- Record Central Directory offset from the current walker position and fixed-header method, flags, and CRC directly from that same record.
-- Expand ZIP64 uncompressed size, compressed size, and local-header offset from the record's own ZIP64 extra field before constructing identity.
-- Reject invalid integer types/ranges in the model, including bool-as-int, negative values, out-of-width CRC/method/flags, and values beyond ZIP64 unsigned widths.
-- Do not add another archive traversal or use `ZipInfo` to reconstruct identity.
+- Open the authoritative snapshot once with read-only, binary, CLOEXEC, and NOFOLLOW flags where supported; validate the descriptor as a regular file.
+- Read only the bounded physical Central Directory record at the retained absolute offset and reuse ingestion's exact path normalization and ZIP64 ordering.
+- Call `infolist()` once, select only the retained zero-based index, and fail closed without name lookup or fallback on every mismatch.
+- Freeze the pre-decompression limit at 128 MiB and default decoded read request at 1 MiB; explicitly verify exact count, one-byte overflow probe, and streaming CRC32.
+- Generate the exclusive target solely from the trusted physical index under an existing non-symlink caller-owned directory; use 0600, CLOEXEC, NOFOLLOW, `fstat`, `fsync`, and partial-write handling.
+- Rewind the same destination descriptor to zero and yield it open. Context cleanup closes it exactly once and removes the internal file with Identity-1A exception precedence.
 
 ### Verification
 
-- Focused synthetic tests cover frozen validation, exact physical fields/order, ZIP64 resolution, path/collision failures, truncation, Flutter/reconciliation preservation, privacy, and prohibited-scope checks.
-- Run ingestion, Native inventory, Flutter packaging, Native coordinator, snapshot Identity-1A/1B, scanner-preflight, and path-privacy regressions, followed by full Windows unittest discovery.
+- Focused synthetic tests cover exact index selection, both metadata representations, ZIP64, stored/deflated decoding, unsupported/encrypted entries, limits, streaming/CRC, destination defenses, descriptor lifetime, failure atomicity, privacy, and scope.
+- Run Identity-2, Native inventory, Flutter, coordinator, ingestion, snapshot Identity-1A/1B, path-privacy, and workspace regressions, followed by full Windows unittest discovery.
 - Run `python -m compileall -q .`, `git diff --check`, complete diff review, and cached/status checks.
 - No Kali runtime claim is made from Windows-only checks.
 
 ### Risks and rollback
 
-- A field-index mistake could bind incorrect physical metadata; focused fixtures independently decode Central Directory bytes and assert every retained value.
-- ZIP64 extra fields are conditional and ordered; malformed/missing required values continue to fail preflight rather than retaining placeholders.
-- Reverting the model field, walker retention, focused fixture compatibility, and plan update restores the Identity-1B baseline without changing public data.
+- Python `zipfile` supports normal APK stored/deflated entries; unsupported methods fail symbolically without external decompressors.
+- CRC32 detects archive corruption but is not attacker-resistant identity; exact physical metadata binding supplies selection integrity, not cryptographic authenticity.
+- Reverting the standalone module, focused tests, and plan restores Identity-2 with no production behavior change.
 
 ### Done criteria
 
-- Every retained authoritative Native entry contains exact validated physical identity from its accepted Central Directory record.
-- Zero-based indexes and absolute Central Directory offsets remain physical-order values even when logical entries sort differently.
-- ZIP64 placeholders are never retained where resolved values are required.
-- Native retention/completeness, reconciliation, Flutter, coordinator, ELF, SourceHealth, scanner, and public schema semantics remain unchanged.
-- No materialization, decoder cross-check, per-entry hash, or public physical metadata is introduced.
+- Exact ordinal selection, targeted Central Directory verification, and ZipInfo cross-check all fail closed before decoding on disagreement.
+- Stored and deflated payloads stream with bounded requests into an exclusive private regular file; exact size, overflow, CRC32, fsync, and final fstat are verified.
+- The same rewound descriptor remains valid inside the context and is closed once before the materialized file is removed on exit.
+- No production caller, ELF descriptor parser, SourceHealth/report/schema/reconciliation/Flutter change, per-entry cryptographic hash, or external tool is introduced.
+- Identity-4 will consume the same still-open descriptor. 6B6B will add aggregate production budgets and SourceHealth semantics; neither is complete here.
+- Later 6B6B wiring must perform authoritative Native materialization/analysis before JADX or Apktool can interact with `source.apk`, unless the snapshot is equivalently protected or revalidated.
 - Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
 
 ## Goal
