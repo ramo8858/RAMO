@@ -19,6 +19,7 @@ import struct
 import unicodedata
 import zipfile
 from bisect import bisect_left
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Optional
@@ -107,6 +108,30 @@ class _ZipEndMetadata:
     central_directory_offset: int
     central_directory_size: int
     end_metadata_offset: int
+
+
+@dataclass(frozen=True)
+class _PhysicalZipRecord:
+    ordinal: int
+    central_offset: int
+    local_offset: int
+    name: str
+    flags: int
+    compression: int
+    crc32: int
+    compressed_size: int
+    uncompressed_size: int
+
+    def matches(self, info: zipfile.ZipInfo) -> bool:
+        return (
+            self.name == info.orig_filename
+            and self.local_offset == info.header_offset
+            and self.flags == info.flag_bits
+            and self.compression == info.compress_type
+            and self.crc32 == info.CRC
+            and self.compressed_size == info.compress_size
+            and self.uncompressed_size == info.file_size
+        )
 
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -795,6 +820,7 @@ def _count_central_directory_records(
     *,
     max_entry_count: int,
     native_policy: NativeInventoryPolicy,
+    observe_physical: Callable[[_PhysicalZipRecord, str], None] | None = None,
 ) -> tuple[Optional[int], NativeArchiveInventory, Optional[ApkPreflightResult]]:
     """Validate physical directory headers and retain bounded Native metadata."""
 
@@ -874,6 +900,19 @@ def _count_central_directory_records(
         if value_failure is not None or resolved_values is None:
             return None, EMPTY_NATIVE_ARCHIVE_INVENTORY, value_failure
         compressed_size, uncompressed_size, local_header_offset = resolved_values
+
+        if observe_physical is not None:
+            observe_physical(_PhysicalZipRecord(
+                ordinal=physical_index,
+                central_offset=position,
+                local_offset=local_header_offset,
+                name=physical_name,
+                flags=flags,
+                compression=compression_method,
+                crc32=crc32,
+                compressed_size=compressed_size,
+                uncompressed_size=uncompressed_size,
+            ), logical_path)
 
         is_directory = physical_name.replace("\\", "/").endswith("/")
         if not is_directory and logical_path.rsplit("/", 1)[-1].endswith(".so"):
@@ -1151,34 +1190,65 @@ def preflight_apk(
 
     try:
         with candidate.open("rb") as archive_handle:
-            end_metadata, metadata_failure = _read_zip_end_metadata(
+            return _preflight_open_apk(
                 archive_handle,
                 archive_size=path_stat.st_size,
-            )
-            if metadata_failure is not None:
-                return metadata_failure
-            if end_metadata is None:
-                return _invalid_zip_end_metadata()
-            if end_metadata.declared_entry_count > limits.max_entry_count:
-                return _failure(
-                    "entry-count-limit",
-                    "The APK exceeds the configured ZIP entry-count limit.",
-                )
-            physical_count, native_inventory, directory_failure = _count_central_directory_records(
-                archive_handle,
-                end_metadata,
-                max_entry_count=limits.max_entry_count,
+                limits=limits,
                 native_policy=native_policy,
             )
+    except OSError:
+        return _failure(
+            "invalid-zip",
+            "The APK ZIP metadata is truncated, malformed, or unreadable.",
+        )
+
+
+def _preflight_open_apk(
+    archive_handle: BinaryIO,
+    *,
+    archive_size: int,
+    limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
+    native_policy: NativeInventoryPolicy = DEFAULT_NATIVE_INVENTORY_POLICY,
+    max_directory_bytes: int | None = None,
+    observe_physical: Callable[[_PhysicalZipRecord, str], None] | None = None,
+    observe_validated: Callable[[int, zipfile.ZipInfo, int], None] | None = None,
+) -> ApkPreflightResult:
+    """Preflight a caller-owned descriptor. Observations require overall success."""
+    try:
+        end_metadata, metadata_failure = _read_zip_end_metadata(
+            archive_handle,
+            archive_size=archive_size,
+        )
+        if metadata_failure is not None:
+            return metadata_failure
+        if end_metadata is None:
+            return _invalid_zip_end_metadata()
+        if (
+            max_directory_bytes is not None
+            and end_metadata.central_directory_size > max_directory_bytes
+        ):
+            return _failure("central-directory-size-limit", "The ZIP directory exceeds the metadata budget.")
+        if end_metadata.declared_entry_count > limits.max_entry_count:
+            return _failure(
+                "entry-count-limit",
+                "The APK exceeds the configured ZIP entry-count limit.",
+            )
+        physical_count, native_inventory, directory_failure = _count_central_directory_records(
+            archive_handle,
+            end_metadata,
+            max_entry_count=limits.max_entry_count,
+            native_policy=native_policy,
+            observe_physical=observe_physical,
+        )
         if directory_failure is not None:
             return directory_failure
         if physical_count is None:
             return _invalid_zip_end_metadata()
 
-        if not zipfile.is_zipfile(candidate):
+        if not zipfile.is_zipfile(archive_handle):
             return _failure("invalid-zip", "The APK is not a valid ZIP archive.")
 
-        with zipfile.ZipFile(candidate, mode="r", allowZip64=True) as archive:
+        with zipfile.ZipFile(archive_handle, mode="r", allowZip64=True) as archive:
             entries = archive.infolist()
             if len(entries) > limits.max_entry_count:
                 return _failure(
@@ -1193,69 +1263,76 @@ def preflight_apk(
             local_spans: list[tuple[int, int]] = []
             central_directory_offset = archive.start_dir
 
-            with candidate.open("rb") as archive_handle:
-                for info in entries:
-                    try:
-                        logical_path = _safe_logical_archive_path(info.orig_filename)
-                    except UnsafeArchivePath:
-                        return _failure(
-                            "unsafe-entry-path",
-                            "The APK contains an unsafe archive entry path.",
-                        )
-                    if _is_zip_symlink(info):
-                        return _failure(
-                            "zip-symlink",
-                            "ZIP symbolic-link entries are unsupported.",
-                        )
-                    if info.create_system == 3 and stat.S_IFMT(info.external_attr >> 16) not in {
-                        0, stat.S_IFREG, stat.S_IFDIR,
-                    }:
-                        return _failure("unsafe-entry-type", "The APK contains a non-regular ZIP entry type.")
-                    if info.flag_bits & _ENCRYPTED_FLAG:
-                        return _failure(
-                            "encrypted-entry",
-                            "Encrypted ZIP entries are unsupported.",
-                        )
+            if observe_validated is not None and (
+                len(entries) != physical_count
+                or central_directory_offset != end_metadata.central_directory_offset
+            ):
+                return _invalid_zip_end_metadata()
 
-                    destination = logical_path.casefold()
-                    first_path = logical_path if logical_path in logical_entries else folded_paths.get(destination)
-                    if first_path is not None:
-                        first = logical_entries[first_path]
-                        collision = _collision_kind(first.orig_filename, first_path, info.orig_filename, logical_path)
-                        if not (
-                            collision == "ascii-case-only"
-                            and first_path.rpartition("/")[0] == logical_path.rpartition("/")[0]
-                            and _portable_resource_file(first, first_path)
-                            and _portable_resource_file(info, logical_path)
-                        ):
-                            return _failure(
-                                "duplicate-entry-destination",
-                                f"Multiple archive entries resolve to the same normalized destination ({collision}).",
-                            )
-                        has_case_distinct_resources = True
-                    logical_entries[logical_path] = info
-                    folded_paths.setdefault(destination, logical_path)
-
-                    limit_failure = _validate_entry_limits(info, limits)
-                    if limit_failure is not None:
-                        return limit_failure
-                    declared_total += info.file_size
-                    if declared_total > limits.max_total_uncompressed_bytes:
-                        return _failure(
-                            "total-size-limit",
-                            "The APK exceeds the configured total declared uncompressed-size limit.",
-                        )
-
-                    header_failure, span = _validate_local_file_header(
-                        archive_handle,
-                        info,
-                        archive_size=path_stat.st_size,
-                        central_directory_offset=central_directory_offset,
+            for ordinal, info in enumerate(entries):
+                try:
+                    logical_path = _safe_logical_archive_path(info.orig_filename)
+                except UnsafeArchivePath:
+                    return _failure(
+                        "unsafe-entry-path",
+                        "The APK contains an unsafe archive entry path.",
                     )
-                    if header_failure is not None:
-                        return header_failure
-                    if span is not None:
-                        local_spans.append(span)
+                if _is_zip_symlink(info):
+                    return _failure(
+                        "zip-symlink",
+                        "ZIP symbolic-link entries are unsupported.",
+                    )
+                if info.create_system == 3 and stat.S_IFMT(info.external_attr >> 16) not in {
+                    0, stat.S_IFREG, stat.S_IFDIR,
+                }:
+                    return _failure("unsafe-entry-type", "The APK contains a non-regular ZIP entry type.")
+                if info.flag_bits & _ENCRYPTED_FLAG:
+                    return _failure(
+                        "encrypted-entry",
+                        "Encrypted ZIP entries are unsupported.",
+                    )
+
+                destination = logical_path.casefold()
+                first_path = logical_path if logical_path in logical_entries else folded_paths.get(destination)
+                if first_path is not None:
+                    first = logical_entries[first_path]
+                    collision = _collision_kind(first.orig_filename, first_path, info.orig_filename, logical_path)
+                    if not (
+                        collision == "ascii-case-only"
+                        and first_path.rpartition("/")[0] == logical_path.rpartition("/")[0]
+                        and _portable_resource_file(first, first_path)
+                        and _portable_resource_file(info, logical_path)
+                    ):
+                        return _failure(
+                            "duplicate-entry-destination",
+                            f"Multiple archive entries resolve to the same normalized destination ({collision}).",
+                        )
+                    has_case_distinct_resources = True
+                logical_entries[logical_path] = info
+                folded_paths.setdefault(destination, logical_path)
+
+                limit_failure = _validate_entry_limits(info, limits)
+                if limit_failure is not None:
+                    return limit_failure
+                declared_total += info.file_size
+                if declared_total > limits.max_total_uncompressed_bytes:
+                    return _failure(
+                        "total-size-limit",
+                        "The APK exceeds the configured total declared uncompressed-size limit.",
+                    )
+
+                header_failure, span = _validate_local_file_header(
+                    archive_handle,
+                    info,
+                    archive_size=archive_size,
+                    central_directory_offset=central_directory_offset,
+                )
+                if header_failure is not None:
+                    return header_failure
+                if span is not None:
+                    local_spans.append(span)
+                    if observe_validated is not None:
+                        observe_validated(ordinal, info, span[1] - info.compress_size)
 
             local_spans.sort()
             for previous, current in zip(local_spans, local_spans[1:]):
