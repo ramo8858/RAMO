@@ -59,6 +59,7 @@ from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout
 from ramo.reporting.json_reporter import report_to_dict
 from ramo.reporting.html_reporter import build_html_report
+from ramo.reporting.native_report import build_native_report, emit_native_report
 from ramo.reporting.html_helpers import (
     EVIDENCE_VIEWER_DIR,
     evidence_viewer_filename_for_path,
@@ -440,6 +441,15 @@ def scan_apk(
                 native_scan_analysis=native_scan_analysis,
             )
 
+            native_report = build_native_report(
+                preflight.native_inventory,
+                native_scan_analysis,
+                next((result for result in report.source_results if result.source_id == "native_binary"), None),
+                path_privacy=path_privacy,
+                sensitive_redactor=sensitive_redactor,
+            )
+            emit_native_report(out, native_report)
+
             report.finished_at = str(datetime.now())
             report.duration_seconds = time.time() - start
             out.line("")
@@ -460,13 +470,14 @@ def scan_apk(
                         out.raw_lines,
                         path_privacy,
                         sensitive_redactor,
+                        native_report=native_report,
                     ),
                     encoding="utf-8",
                     errors="ignore",
                 )
                 json_path.write_text(
                     json.dumps(
-                        report_to_dict(report, path_privacy, sensitive_redactor),
+                        report_to_dict(report, path_privacy, sensitive_redactor, native_report=native_report),
                         ensure_ascii=False,
                         indent=2,
                     ),

@@ -15,6 +15,7 @@ from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.models import Evidence, Finding, ReportModel
 from ramo.core.context import score_finding
 from ramo.rules.registry import get_rule_identity
+from ramo.reporting.native_report import NativeReport, render_native_report_html
 from ramo.reporting.html_helpers import (
     html_escape,
     html_attr,
@@ -39,6 +40,8 @@ def build_html_report(
     raw_log_lines: Sequence[str],
     path_privacy: Optional[PathPrivacy] = None,
     sensitive_redactor: Optional[SensitiveRedactor] = None,
+    *,
+    native_report: NativeReport | None = None,
 ) -> str:
     boundary = path_privacy or PathPrivacy(
         apk_path=report.apk_path,
@@ -72,12 +75,13 @@ def build_html_report(
 
     # ----- Hero / case-card -----
     sources_nav_html = '<a href="#sources">Sources</a>' if report.source_results else ""
+    native_nav_html = '\n        <a href="#native-analysis">Native</a>' if native_report is not None else ""
     checks_nav_html = '<a href="#checks">Checks</a>' if report.check_results else ""
     nav_html = f"""
       <nav class="navlinks">
         <a href="#case">Case</a>
         <a href="#timeline">Timeline</a>
-        {sources_nav_html}
+        {sources_nav_html}{native_nav_html}
         {checks_nav_html}
         <a href="#tools">Tools</a>
         <a href="#methodology">Methodology</a>
@@ -123,6 +127,7 @@ def build_html_report(
         f"<a href='#case'>Case summary <span class='count'>{total_findings}</span></a>"
         f"<a href='#timeline'>Finding timeline <span class='count'>chapters</span></a>"
         f"{sources_sidebar_html}"
+        f"{native_nav_html}"
         f"{checks_sidebar_html}"
         f"<a href='#metadata'>APK metadata <span class='count'>hash</span></a>"
         f"<a href='#tools'>Tool health <span class='count'>{len(report.tool_runs)}</span></a>"
@@ -843,6 +848,12 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
 /* Print-cover is hidden on screen; the @media print block reveals it. */
 .print-cover{display:none}
 """
+    if native_report is not None:
+        css += """
+#native-analysis{overflow-wrap:anywhere}
+#native-analysis details{margin-block:.65rem;padding:.6rem .8rem;border:1px solid var(--line);border-radius:8px}
+#native-analysis details summary{cursor:pointer;font-weight:700}
+"""
 
     js = r"""
 (function(){
@@ -1034,6 +1045,7 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
         f"{metadata_html}"
         f"{tools_html}"
         f"{source_results_html}"
+        f"{render_native_report_html(native_report) if native_report is not None else ''}"
         f"{check_results_html}"
         f"{methodology_html}"
         f"{files_html}"
