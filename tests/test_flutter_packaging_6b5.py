@@ -498,17 +498,17 @@ class FlutterPackagingScopeTests(unittest.TestCase):
         self.assertNotIn("flutter_packaging", CHECK_SOURCE_IDS)
         self.assertFalse(any("flutter" in source_id for source_id in CHECK_SOURCE_IDS))
 
-    def test_49_no_scanner_orchestration_or_cli_integration_exists(self) -> None:
+    def test_49_no_direct_classifier_call_in_scanner_orchestration_or_cli(self) -> None:
         for module in (scanner_module, orchestration_module, cli_module):
             with self.subTest(module=module.__name__):
                 source = inspect.getsource(module)
                 self.assertNotIn("identify_flutter_packaging", source)
                 self.assertNotIn("FlutterPackaging", source)
 
-    def test_50_production_native_binary_behavior_is_unchanged(self) -> None:
-        source = inspect.getsource(orchestration_module.record_file_source_health)
-        self.assertIn("native-structured-analysis-unsupported", source)
-        self.assertIn("Structured Native binary analysis is not implemented", source)
+    def test_50_packaging_does_not_supply_native_binary_coverage(self) -> None:
+        source = inspect.getsource(orchestration_module._record_native_binary_health)
+        self.assertIn("binary.parse_result", source)
+        self.assertNotIn("flutter_packaging", source)
 
     def test_51_production_native_strings_behavior_is_unchanged(self) -> None:
         self.assertIn(LIBFLUTTER_BASENAME, DEFAULT_EXCLUDED_NATIVE_NAMES)

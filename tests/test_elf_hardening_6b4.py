@@ -809,13 +809,12 @@ class DeferredScopeRegressionTests(unittest.TestCase):
             with self.subTest(module=module.__name__):
                 self.assertNotIn("hardening", inspect.getsource(module).lower())
 
-    def test_71_production_native_binary_behavior_is_unchanged(self) -> None:
+    def test_71_source_health_does_not_invoke_hardening(self) -> None:
         source = inspect.getsource(orchestration_module.record_file_source_health)
-        self.assertIn("native-structured-analysis-unsupported", source)
-        self.assertIn("Structured Native binary analysis is not implemented", source)
+        self.assertIn("_record_native_binary_health", source)
         self.assertNotIn("evaluate_elf_hardening", source)
 
-    def test_72_no_scanner_or_orchestration_integration_exists(self) -> None:
+    def test_72_scanner_and_orchestration_do_not_call_hardening_directly(self) -> None:
         self.assertNotIn("evaluate_elf_hardening", inspect.getsource(scanner_module))
         self.assertNotIn("evaluate_elf_hardening", inspect.getsource(orchestration_module))
 

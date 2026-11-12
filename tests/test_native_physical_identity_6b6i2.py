@@ -613,20 +613,23 @@ class NativePhysicalIdentityCompatibilityTests(unittest.TestCase):
         self.assertNotIn(str(self.root), result.message)
         self.assertNotIn(apk.name, result.message)
 
-    def test_scanner_has_no_native_materialization_or_coordinator_call(self) -> None:
+    def test_scanner_delegates_without_calling_materializer_or_legacy_coordinator(self) -> None:
         source = inspect.getsource(scanner_module)
         self.assertNotIn("materialize_native", source)
         self.assertNotIn("analyze_reconciled_native", source)
+        self.assertIn("analyze_authoritative_native", source)
 
-    def test_production_orchestration_still_does_not_call_native_coordinator(self) -> None:
-        self.assertNotIn("analyze_reconciled_native", inspect.getsource(orchestration_module))
+    def test_orchestration_does_not_reinvoke_native_coordinators(self) -> None:
+        source = inspect.getsource(orchestration_module)
+        self.assertNotIn("analyze_reconciled_native", source)
+        self.assertNotIn("analyze_authoritative_native", source)
 
-    def test_native_binary_sourcehealth_remains_unsupported(self) -> None:
+    def test_extracted_inventory_reconciliation_does_not_set_binary_health(self) -> None:
         inventory_source = inspect.getsource(
-            __import__("ramo.native.inventory", fromlist=["apply_native_inventory_health"])
+            __import__("ramo.native.inventory", fromlist=["apply_native_inventory_health"]).apply_native_inventory_health
         )
-        self.assertIn('"native-structured-analysis-unsupported"', inventory_source)
-        self.assertIn("SourceState.UNSUPPORTED", inventory_source)
+        self.assertNotIn('"native_binary"', inventory_source)
+        self.assertIn('"native_strings"', inventory_source)
 
     def test_elf_parser_has_no_identity_api_change(self) -> None:
         source = inspect.getsource(elf_module)

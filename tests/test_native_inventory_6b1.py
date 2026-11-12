@@ -23,7 +23,9 @@ from ramo.models import (
     SourceState,
 )
 from ramo.native.inventory import reconcile_native_inventory
+from ramo.native.flutter import identify_flutter_packaging
 from ramo.native.models import (
+    AuthoritativeNativeScanAnalysis,
     DEFAULT_NATIVE_INVENTORY_POLICY,
     MIB,
     NativeArchiveEntry,
@@ -356,7 +358,9 @@ class NativeSourceHealthTests(unittest.TestCase):
 
     def test_conclusively_empty_inventory_completes_both_native_sources(self) -> None:
         ctx = make_context()
-        record_file_source_health(ctx, NativeArchiveInventory())
+        inventory = NativeArchiveInventory()
+        ctx.native_scan_analysis = AuthoritativeNativeScanAnalysis((), identify_flutter_packaging(inventory), 0)
+        record_file_source_health(ctx, inventory)
         for source_id in ("native_binary", "native_strings"):
             result = ctx.source_health.result(source_id)
             self.assertEqual(result.state, SourceState.COMPLETE)
@@ -364,7 +368,7 @@ class NativeSourceHealthTests(unittest.TestCase):
             self.assertNotIn("structured", result.coverage_notes[0].lower())
         self.assertEqual(ctx.native_app_files, [])
 
-    def test_empty_inventory_with_extracted_only_artifact_is_partial(self) -> None:
+    def test_extracted_only_artifact_degrades_strings_but_not_authoritative_binary_coverage(self) -> None:
         extra = self.apktool / "lib" / "a" / "libextra.so"
         extra.parent.mkdir(parents=True)
         extra.write_bytes(b"extra")
@@ -372,17 +376,19 @@ class NativeSourceHealthTests(unittest.TestCase):
             apktool_dir=str(self.apktool),
             native_libs=[str(extra)],
         ))
-        record_file_source_health(ctx, NativeArchiveInventory())
-        self.assertEqual(ctx.source_state("native_binary"), SourceState.PARTIAL)
+        inventory = NativeArchiveInventory()
+        ctx.native_scan_analysis = AuthoritativeNativeScanAnalysis((), identify_flutter_packaging(inventory), 0)
+        record_file_source_health(ctx, inventory)
+        self.assertEqual(ctx.source_state("native_binary"), SourceState.COMPLETE)
         self.assertEqual(ctx.source_state("native_strings"), SourceState.PARTIAL)
         self.assertEqual(ctx.native_app_files, [])
 
-    def test_present_native_binary_is_unsupported_and_exact_string_match_is_complete(self) -> None:
+    def test_missing_binary_analysis_does_not_degrade_an_exact_string_match(self) -> None:
         entry = archive_entry("lib/a/libowned.so", 8)
         layout = self.matched_layout((entry,))
         ctx = make_context(layout)
         record_file_source_health(ctx, inventory_for((entry,)))
-        self.assertEqual(ctx.source_state("native_binary"), SourceState.UNSUPPORTED)
+        self.assertEqual(ctx.source_state("native_binary"), SourceState.MISSING)
         self.assertEqual(ctx.source_state("native_strings"), SourceState.COMPLETE)
         self.assertEqual(ctx.native_app_files, layout.native_libs)
 

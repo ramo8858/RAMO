@@ -264,14 +264,18 @@ class SourceErrorPropagationTests(unittest.TestCase):
             inspect_text_sources([str(path)], tracker)
         self.assertEqual(tracker.source_state("resource_text"), SourceState.COMPLETE)
 
-    def test_native_exclusions_and_no_elf_support_are_explicit(self) -> None:
+    def test_native_exclusions_and_missing_authoritative_analysis_are_explicit(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "libapp.so"
             path.write_bytes(b"synthetic strings only")
             report = make_report()
             ctx = make_context(report, DecompiledLayout(native_libs=[str(path)]))
             record_file_source_health(ctx)
-        self.assertEqual(ctx.source_state("native_binary"), SourceState.UNSUPPORTED)
+        self.assertEqual(ctx.source_state("native_binary"), SourceState.MISSING)
+        self.assertEqual(
+            ctx.source_health.result("native_binary").reason_codes,
+            ("native-authoritative-analysis-missing",),
+        )
         self.assertEqual(ctx.source_state("native_strings"), SourceState.PARTIAL)
         self.assertTrue(report.partial_scan)
 

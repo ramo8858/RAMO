@@ -1,17 +1,27 @@
-"""Bounded internal coordination of reconciled Native analysis components."""
+"""Bounded coordination of authoritative and reconciled Native analysis."""
 
 from __future__ import annotations
 
-from ramo.native.elf import parse_elf
+from pathlib import Path
+
+from ramo.native.elf import parse_elf, parse_elf_fd
 from ramo.native.flutter import identify_flutter_packaging
 from ramo.native.hardening import evaluate_elf_hardening
 from ramo.native.inventory import NativeReconciliation, ReconciledNativeEntry
+from ramo.native.materialization import (
+    NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES,
+    NativeMaterializationError,
+    materialize_native_payload,
+)
 from ramo.native.models import (
+    AuthoritativeNativeBinaryAnalysis,
+    AuthoritativeNativeScanAnalysis,
     DEFAULT_ELF_PARSER_POLICY,
     DEFAULT_NATIVE_INTEGRATION_POLICY,
     ElfParseResult,
     ElfParserPolicy,
     ElfParseStatus,
+    NativeArchiveEntry,
     NativeArchiveInventory,
     NativeBinaryAnalysis,
     NativeIntegrationPolicy,
@@ -34,8 +44,10 @@ def _lightweight_result(
 
 def _validate_parser_result(
     parse_result: ElfParseResult,
-    match: ReconciledNativeEntry,
+    entry: NativeArchiveEntry,
     elf_policy: ElfParserPolicy,
+    *,
+    allow_unknown_io_size: bool = False,
 ) -> None:
     if not isinstance(parse_result, ElfParseResult):
         raise TypeError("parse_elf returned an unexpected result type.")
@@ -46,13 +58,18 @@ def _validate_parser_result(
         or parse_result.bytes_read > elf_policy.max_total_read_bytes
     ):
         raise RuntimeError("ELF parser byte accounting violated its policy.")
+    unknown_io_size = (
+        allow_unknown_io_size
+        and parse_result.status is ElfParseStatus.IO_ERROR
+        and parse_result.file_size == parse_result.bytes_read == 0
+    )
     if (
         isinstance(parse_result.file_size, bool)
         or not isinstance(parse_result.file_size, int)
         or parse_result.file_size < 0
-        or parse_result.file_size != match.archive_entry.uncompressed_size
+        or (parse_result.file_size != entry.uncompressed_size and not unknown_io_size)
     ):
-        raise RuntimeError("ELF parser file size changed after reconciliation.")
+        raise RuntimeError("ELF parser file size disagrees with the archive entry.")
 
 
 def _ordered_matches(
@@ -101,7 +118,7 @@ def analyze_reconciled_native(
 
         parse_result = parse_elf(match.extracted_path, policy=parser_policy)
         parser_invocations += 1
-        _validate_parser_result(parse_result, match, parser_policy)
+        _validate_parser_result(parse_result, match.archive_entry, parser_policy)
         total_elf_bytes_read += parse_result.bytes_read
         if total_elf_bytes_read > integration_policy.max_total_elf_read_bytes:
             raise RuntimeError("Native ELF read accounting exceeded its integration policy.")
@@ -122,5 +139,63 @@ def analyze_reconciled_native(
     return NativeScanAnalysis(
         binaries=tuple(binaries),
         flutter_packaging=flutter_packaging,
+        total_elf_bytes_read=total_elf_bytes_read,
+    )
+
+
+def analyze_authoritative_native(
+    authoritative_apk: Path,
+    inventory: NativeArchiveInventory,
+    destination_directory: Path,
+    *,
+    policy: NativeIntegrationPolicy = DEFAULT_NATIVE_INTEGRATION_POLICY,
+    elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
+) -> AuthoritativeNativeScanAnalysis:
+    """Analyze an accepted inventory against the private preflight snapshot."""
+
+    entries = sorted(inventory.retained_entries, key=lambda entry: entry.identity.physical_index)
+    if len({entry.identity.physical_index for entry in entries}) != len(entries):
+        raise RuntimeError("Authoritative Native inventory repeats a physical ordinal.")
+
+    binaries: list[AuthoritativeNativeBinaryAnalysis] = []
+    parser_invocations = 0
+    total_elf_bytes_read = 0
+    for entry in entries:
+        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read
+        if entry.uncompressed_size > NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES:
+            reason = "native-materialization-oversized"
+        elif entry.uncompressed_size > elf_policy.max_file_size:
+            reason = "elf-file-size-limit"
+        elif parser_invocations >= policy.max_full_parse_results:
+            reason = "native-elf-result-limit"
+        elif remaining < elf_policy.max_total_read_bytes:
+            reason = "native-elf-read-budget"
+        else:
+            reason = None
+
+        parse_result = None
+        if reason is None:
+            try:
+                with materialize_native_payload(authoritative_apk, entry, destination_directory) as payload:
+                    parser_invocations += 1
+                    parse_result = parse_elf_fd(payload.file_descriptor, policy=elf_policy)
+                    _validate_parser_result(parse_result, entry, elf_policy, allow_unknown_io_size=True)
+                    if parse_result.bytes_read > remaining:
+                        raise RuntimeError("Native ELF read accounting exceeded its integration policy.")
+                    total_elf_bytes_read += parse_result.bytes_read
+            except NativeMaterializationError as exc:
+                # Exit can fail after a valid parser result. Keep its bytes charged.
+                reason = exc.reason_code
+
+        hardening = (
+            evaluate_elf_hardening(parse_result)
+            if parse_result is not None and parse_result.status is ElfParseStatus.PARSED
+            else None
+        )
+        binaries.append(AuthoritativeNativeBinaryAnalysis(entry, parse_result, hardening, reason))
+
+    return AuthoritativeNativeScanAnalysis(
+        binaries=tuple(binaries),
+        flutter_packaging=identify_flutter_packaging(inventory),
         total_elf_bytes_read=total_elf_bytes_read,
     )

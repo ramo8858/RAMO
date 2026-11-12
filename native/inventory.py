@@ -171,47 +171,26 @@ def apply_native_inventory_health(
     if inventory.total_native_count == 0:
         if inventory.complete and reconciliation.extracted_only_count == 0:
             empty_note = "Authoritative APK inventory contains no Native libraries."
-            for source_id in ("native_binary", "native_strings"):
-                ctx.source_health.record_item(
-                    source_id,
-                    SourceState.COMPLETE,
-                    item_key="native-inventory-empty",
-                    coverage_notes=(empty_note,),
-                )
+            ctx.source_health.record_item(
+                "native_strings",
+                SourceState.COMPLETE,
+                item_key="native-inventory-empty",
+                coverage_notes=(empty_note,),
+            )
             ctx.native_app_files = []
             return
         mismatch_note = "Extracted Native output conflicts with the authoritative APK inventory."
-        for source_id in ("native_binary", "native_strings"):
-            ctx.source_health.record_item(
-                source_id,
-                SourceState.PARTIAL,
-                item_key="native-extraction-mismatch",
-                reason_codes=("native-extraction-mismatch",),
-                coverage_notes=(mismatch_note,),
-                observed=False,
-                failed=True,
-            )
+        ctx.source_health.record_item(
+            "native_strings",
+            SourceState.PARTIAL,
+            item_key="native-extraction-mismatch",
+            reason_codes=("native-extraction-mismatch",),
+            coverage_notes=(mismatch_note,),
+            observed=False,
+            failed=True,
+        )
         ctx.native_app_files = []
         return
-
-    binary_reasons = ["native-structured-analysis-unsupported"]
-    binary_notes = ["Structured Native binary analysis is not implemented in this milestone."]
-    if inventory.entry_limit_exceeded:
-        binary_reasons.append("native-inventory-entry-limit")
-        binary_notes.append("Native archive inventory exceeded the retained entry limit.")
-    if inventory.byte_limit_exceeded:
-        binary_reasons.append("native-inventory-byte-limit")
-        binary_notes.append("Native archive inventory exceeded the retained declared-byte limit.")
-    ctx.source_health.record_item(
-        "native_binary",
-        SourceState.UNSUPPORTED,
-        item_key="native-binary-present",
-        reason_codes=tuple(sorted(binary_reasons)),
-        coverage_notes=tuple(sorted(binary_notes)),
-        observed=False,
-        failed=False,
-        skipped=True,
-    )
 
     _record_inventory_truncation(ctx, inventory)
 

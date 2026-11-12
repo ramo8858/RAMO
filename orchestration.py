@@ -26,7 +26,14 @@ from ramo.native.inventory import (
     apply_native_inventory_health,
     reconcile_native_inventory,
 )
-from ramo.native.models import NativeArchiveInventory
+from ramo.native.models import (
+    AuthoritativeNativeScanAnalysis,
+    ElfBuildIdStatus,
+    ElfParseStatus,
+    ElfSymbolStatus,
+    NATIVE_INTEGRATION_REASON_CODES,
+    NativeArchiveInventory,
+)
 from ramo.search.binary import inspect_binary_sources
 from ramo.search.text import inspect_text_sources
 from ramo.rules.v2_storage import run_v2_storage_rules
@@ -213,12 +220,109 @@ def record_structured_source_health(ctx: AnalysisContext) -> None:
         )
 
 
+def _record_native_binary_health(
+    ctx: AnalysisContext,
+    inventory: NativeArchiveInventory | None,
+) -> None:
+    analysis = ctx.native_scan_analysis
+    if inventory is None or analysis is None:
+        ctx.source_health.record_item(
+            "native_binary",
+            SourceState.MISSING,
+            item_key="native-authoritative-analysis-missing",
+            reason_codes=("native-authoritative-analysis-missing",),
+            coverage_notes=("Authoritative Native inventory and analysis are required for binary coverage.",),
+        )
+        return
+
+    analyzed_entries = {binary.entry for binary in analysis.binaries}
+    if (
+        len(analysis.binaries) != len(inventory.retained_entries)
+        or analyzed_entries != set(inventory.retained_entries)
+        or len(analysis.binaries) > inventory.total_native_count
+    ):
+        raise RuntimeError("Authoritative Native results do not match the retained inventory.")
+
+    if not inventory.complete or len(analysis.binaries) < inventory.total_native_count:
+        reasons = ["native-inventory-incomplete"]
+        if inventory.entry_limit_exceeded:
+            reasons.append("native-inventory-entry-limit")
+        if inventory.byte_limit_exceeded:
+            reasons.append("native-inventory-byte-limit")
+        ctx.source_health.record_item(
+            "native_binary",
+            SourceState.PARTIAL,
+            item_key="native-inventory-incomplete",
+            reason_codes=tuple(reasons),
+            coverage_notes=("One or more Native entries were outside the retained authoritative inventory.",),
+            observed=False,
+            failed=False,
+            skipped=True,
+        )
+    elif inventory.total_native_count == 0:
+        ctx.source_health.record_item(
+            "native_binary",
+            SourceState.COMPLETE,
+            item_key="native-inventory-empty",
+            coverage_notes=("Authoritative APK inventory contains no Native libraries.",),
+        )
+
+    for binary in analysis.binaries:
+        reasons = []
+        failed = skipped = False
+        if binary.reason_code in NATIVE_INTEGRATION_REASON_CODES or binary.reason_code in (
+            "native-materialization-oversized", "elf-file-size-limit",
+        ):
+            reasons.append(binary.reason_code)
+            skipped = True
+        elif binary.reason_code is not None:
+            # Keep the public reason vocabulary bounded. The internal outcome retains the exact code.
+            reasons.append("native-materialization-failed")
+            if binary.reason_code in {
+                "native-materialization-central-record-mismatch",
+                "native-materialization-identity-mismatch",
+                "native-materialization-crc-mismatch",
+                "native-materialization-size-mismatch",
+            }:
+                reasons.append("native-materialization-trust-failed")
+            failed = True
+
+        result = binary.parse_result
+        parsed = result is not None and result.status is ElfParseStatus.PARSED
+        if result is not None and not parsed:
+            reasons.append(f"native-elf-{result.status.value}")
+            if result.status in {ElfParseStatus.BUDGET_EXCEEDED, ElfParseStatus.OVERSIZED}:
+                skipped = True
+            else:
+                failed = True
+        elif result is not None:
+            if result.dynamic is not None and result.dynamic.symbol_metadata.status is ElfSymbolStatus.UNSUPPORTED:
+                reasons.append("native-elf-symbols-incomplete")
+                skipped = True
+            if result.build_id_metadata.status is ElfBuildIdStatus.UNSUPPORTED:
+                reasons.append("native-elf-build-id-incomplete")
+                skipped = True
+        if not parsed and not reasons:
+            raise RuntimeError("Authoritative Native entry has no parser outcome or skip reason.")
+
+        ctx.source_health.record_item(
+            "native_binary",
+            SourceState.PARTIAL if reasons else SourceState.COMPLETE,
+            item_key=f"native-binary-{binary.entry.identity.physical_index}",
+            reason_codes=tuple(reasons),
+            observed=parsed,
+            failed=failed,
+            skipped=skipped,
+        )
+
+
 def record_file_source_health(
     ctx: AnalysisContext,
     native_inventory: NativeArchiveInventory | None = None,
 ) -> None:
     """Record current bounded text and Native coverage without changing detectors."""
     inspect_text_sources(ctx.all_text_app_files, ctx.source_health)
+    _record_native_binary_health(ctx, native_inventory)
     if native_inventory is not None:
         reconciliation = reconcile_native_inventory(native_inventory, ctx.layout)
         apply_native_inventory_health(ctx, native_inventory, reconciliation)
@@ -228,16 +332,6 @@ def record_file_source_health(
 
     included_native = set(ctx.native_app_files)
     for path in sorted(set(ctx.layout.native_libs)):
-        ctx.source_health.record_item(
-            "native_binary",
-            SourceState.UNSUPPORTED,
-            item_key=path,
-            reason_codes=("native-structured-analysis-unsupported",),
-            coverage_notes=("Structured Native binary analysis is not implemented in this milestone.",),
-            observed=False,
-            failed=False,
-            skipped=True,
-        )
         if path not in included_native:
             ctx.source_health.record_item(
                 "native_strings",
@@ -258,6 +352,7 @@ def analyze_layout(
     *,
     max_evidence: int,
     native_inventory: NativeArchiveInventory | None = None,
+    native_scan_analysis: AuthoritativeNativeScanAnalysis | None = None,
 ) -> None:
     populate_coverage(report, layout, native_inventory)
 
@@ -282,7 +377,9 @@ def analyze_layout(
         f"xml={report.coverage.xml_files}, assets={report.coverage.asset_text_files}, native={report.coverage.native_libs}"
     )
 
-    ctx = AnalysisContext(report, layout, out, max_evidence=max_evidence)
+    ctx = AnalysisContext(
+        report, layout, out, max_evidence=max_evidence, native_scan_analysis=native_scan_analysis,
+    )
     record_tool_source_health(ctx)
     record_structured_source_health(ctx)
     record_file_source_health(ctx, native_inventory)

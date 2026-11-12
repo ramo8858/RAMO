@@ -975,10 +975,10 @@ class NativeMaterializationScopeTests(unittest.TestCase):
         self.assertNotIn("NativeMaterializedPayload", source)
         self.assertNotIn("materialized_payload", source)
 
-    def test_native_binary_remains_unsupported(self) -> None:
-        source = inspect.getsource(inventory_module.apply_native_inventory_health)
-        self.assertIn("SourceState.UNSUPPORTED", source)
-        self.assertIn("native-structured-analysis-unsupported", source)
+    def test_materializer_reports_failures_without_mutating_source_health(self) -> None:
+        source = inspect.getsource(materialization)
+        self.assertNotIn("SourceHealth", source)
+        self.assertNotIn("SourceState", source)
 
     def test_descriptor_parser_remains_outside_materializer(self) -> None:
         materializer_source = inspect.getsource(materialization)

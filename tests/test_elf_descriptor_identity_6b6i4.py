@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import ramo.native.analysis as analysis_module
 import ramo.native.elf as elf_module
-import ramo.native.inventory as inventory_module
 import ramo.native.materialization as materialization_module
 import ramo.orchestration as orchestration_module
 import ramo.scanner as scanner_module
@@ -520,21 +519,21 @@ class ElfDescriptorLifetimeAndScopeTests(ElfDescriptorFixture):
         self.assertNotIn("/tmp", result.reason_code)
         self.assertNotIn("/media", result.reason_code)
 
-    def test_production_integration_remains_deferred(self) -> None:
+    def test_production_parser_call_is_owned_by_the_coordinator(self) -> None:
         self.assertNotIn("parse_elf_fd", inspect.getsource(scanner_module))
         self.assertNotIn("parse_elf_fd", inspect.getsource(orchestration_module))
-        self.assertNotIn("parse_elf_fd", inspect.getsource(analysis_module))
         self.assertNotIn(
             "parse_elf_fd",
             inspect.getsource(materialization_module),
         )
-        analysis_source = inspect.getsource(analysis_module)
-        self.assertIn("parse_elf(match.extracted_path", analysis_source)
-        health_source = inspect.getsource(
-            inventory_module.apply_native_inventory_health
+        self.assertIn(
+            "parse_elf(match.extracted_path",
+            inspect.getsource(analysis_module.analyze_reconciled_native),
         )
-        self.assertIn("SourceState.UNSUPPORTED", health_source)
-        self.assertIn("native-structured-analysis-unsupported", health_source)
+        self.assertIn(
+            "parse_elf_fd(payload.file_descriptor",
+            inspect.getsource(analysis_module.analyze_authoritative_native),
+        )
 
 
 if __name__ == "__main__":

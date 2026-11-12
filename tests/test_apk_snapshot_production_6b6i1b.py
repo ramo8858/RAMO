@@ -29,6 +29,7 @@ _REAL_CAPTURE = capture_apk_snapshot
 _REAL_PREFLIGHT = preflight_apk
 _REAL_FILE_SIZE_MB = scanner_module.file_size_mb
 _REAL_HASH_FILE = scanner_module.hash_file
+_REAL_NATIVE_ANALYSIS = scanner_module.analyze_authoritative_native
 
 
 class ApkSnapshotProductionIdentity1BTests(unittest.TestCase):
@@ -112,6 +113,13 @@ class ApkSnapshotProductionIdentity1BTests(unittest.TestCase):
             observed["size_paths"].append(Path(path))
             return _REAL_FILE_SIZE_MB(Path(path))
 
+        def recording_native_analysis(snapshot, inventory, destination):
+            events.append("native-analysis")
+            observed["native_snapshot"] = snapshot
+            result = _REAL_NATIVE_ANALYSIS(snapshot, inventory, destination)
+            observed["native_analysis"] = result
+            return result
+
         def recording_hash(path, algo):
             events.append(f"hash:{algo}")
             observed["hash_calls"].append((Path(path), algo))
@@ -145,15 +153,17 @@ class ApkSnapshotProductionIdentity1BTests(unittest.TestCase):
                 java_files=[str(Path(jadx_dir) / "sources" / "Synthetic.java")]
             )
 
-        def fake_analyze(report, layout, out, *, max_evidence, native_inventory):
+        def fake_analyze(report, layout, out, *, max_evidence, native_inventory, native_scan_analysis):
             del layout, out, max_evidence, native_inventory
             events.append("analyze")
             observed["report"] = report
+            observed["layout_native_analysis"] = native_scan_analysis
 
         terminal = io.StringIO()
         with (
             patch("ramo.scanner.capture_apk_snapshot", side_effect=recording_capture),
             patch("ramo.scanner.preflight_apk", side_effect=recording_preflight),
+            patch("ramo.scanner.analyze_authoritative_native", side_effect=recording_native_analysis),
             patch("ramo.scanner.file_size_mb", side_effect=recording_size),
             patch("ramo.scanner.hash_file", side_effect=recording_hash),
             patch("ramo.scanner.run_command", side_effect=fake_run_command),
@@ -437,11 +447,14 @@ class ApkSnapshotProductionIdentity1BTests(unittest.TestCase):
         self.assertNotIn("analyze_reconciled_native", scanner_source)
         self.assertNotIn("analyze_reconciled_native", orchestration_source)
 
-    def test_native_binary_sourcehealth_semantics_remain_unsupported(self) -> None:
-        orchestration_source = (
-            Path(scanner_module.__file__).parent / "orchestration.py"
-        ).read_text(encoding="utf-8")
-        self.assertIn('"native-structured-analysis-unsupported"', orchestration_source)
+    def test_native_analysis_uses_preflight_snapshot_before_tools(self) -> None:
+        observed, _, _ = self.run_success()
+        events = observed["events"]
+        self.assertEqual(observed["preflight_paths"], [observed["native_snapshot"]])
+        self.assertLess(events.index("preflight"), events.index("native-analysis"))
+        for tool in ("tool:jadx", "tool:apktool"):
+            self.assertLess(events.index("native-analysis"), events.index(tool))
+        self.assertIs(observed["native_analysis"], observed["layout_native_analysis"])
 
     def test_native_models_and_elf_have_no_snapshot_dependency(self) -> None:
         project = Path(scanner_module.__file__).parent

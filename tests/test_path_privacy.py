@@ -485,9 +485,11 @@ class PublicReportBoundaryTests(unittest.TestCase):
                 *,
                 max_evidence,
                 native_inventory=None,
+                native_scan_analysis=None,
             ):
                 del max_evidence
                 self.assertIsNotNone(native_inventory)
+                self.assertIsNotNone(native_scan_analysis)
                 physical_source = layout.java_files[0]
                 observed_physical_paths.append(physical_source)
                 self.assertEqual(Path(physical_source).read_text(encoding="utf-8"), "class Foo {}")

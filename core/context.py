@@ -30,6 +30,7 @@ except ImportError:  # Backward compatibility with pre-phase-1 constants.py.
     def standards_for_rule(rule_id: str, fallback_category: str = "") -> dict[str, object]:
         return {"standard_category": fallback_category, "standards": {}}
 from ramo.models import CheckResult, DecompiledLayout, Evidence, Finding, ReportModel, RuleNote, SourceState
+from ramo.native.models import AuthoritativeNativeScanAnalysis
 from ramo.output import Output
 from ramo.search.filters import (
     dedupe_evidences,
@@ -136,11 +137,20 @@ def _bounded_profile_groups(
 
 
 class AnalysisContext:
-    def __init__(self, report: ReportModel, layout: DecompiledLayout, out: Output, *, max_evidence: int = 200):
+    def __init__(
+        self,
+        report: ReportModel,
+        layout: DecompiledLayout,
+        out: Output,
+        *,
+        max_evidence: int = 200,
+        native_scan_analysis: AuthoritativeNativeScanAnalysis | None = None,
+    ):
         self.report = report
         self.layout = layout
         self.out = out
         self.max_evidence = max_evidence
+        self.native_scan_analysis = native_scan_analysis
         self.app_package = report.manifest.package or ""
         self.jvm_files = layout.java_files + layout.kotlin_files
         self.code_files = layout.java_files + layout.kotlin_files + layout.smali_files

@@ -595,12 +595,13 @@ class NativeIntegrationScopeTests(unittest.TestCase):
     def test_088_orchestration_does_not_import_coordinator(self) -> None:
         self.assertNotIn("analyze_reconciled_native", self._source(orchestration_module))
 
-    def test_089_analysis_context_has_no_native_integration_field(self) -> None:
-        self.assertNotIn("native_scan_analysis", inspect.getsource(context_module.AnalysisContext))
+    def test_089_analysis_context_accepts_authoritative_state_optionally(self) -> None:
+        parameters = inspect.signature(context_module.AnalysisContext).parameters
+        self.assertIsNone(parameters["native_scan_analysis"].default)
 
-    def test_090_native_binary_sourcehealth_remains_unsupported(self) -> None:
-        source = self._source(orchestration_module)
-        self.assertIn("native-structured-analysis-unsupported", source)
+    def test_090_legacy_coordinator_does_not_record_source_health(self) -> None:
+        source = inspect.getsource(analyze_reconciled_native)
+        self.assertNotIn("source_health", source)
 
     def test_091_native_strings_production_path_is_unchanged(self) -> None:
         self.assertNotIn("native_strings", inspect.getsource(analysis_module))

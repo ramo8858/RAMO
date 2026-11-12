@@ -30,6 +30,7 @@ from ramo.core.ingestion import (
     capture_apk_snapshot,
     preflight_apk,
 )
+from ramo.native.analysis import analyze_authoritative_native
 from ramo.native.models import (
     DEFAULT_NATIVE_INVENTORY_POLICY,
     NativeInventoryPolicy,
@@ -321,6 +322,12 @@ def scan_apk(
             if not preflight.ok:
                 raise ApkPreflightError(preflight)
 
+            native_scan_analysis = analyze_authoritative_native(
+                authoritative_apk,
+                preflight.native_inventory,
+                workspace.input_dir,
+            )
+
             out = Output(
                 enable_color=not no_color,
                 txt_path=txt_path,
@@ -430,6 +437,7 @@ def scan_apk(
                 out,
                 max_evidence=max_evidence,
                 native_inventory=preflight.native_inventory,
+                native_scan_analysis=native_scan_analysis,
             )
 
             report.finished_at = str(datetime.now())

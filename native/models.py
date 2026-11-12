@@ -504,3 +504,22 @@ class NativeScanAnalysis:
             or self.total_elf_bytes_read < 0
         ):
             raise ValueError("total_elf_bytes_read must be a non-negative integer.")
+
+
+@dataclass(frozen=True)
+class AuthoritativeNativeBinaryAnalysis:
+    """Outcome for one exact retained ZIP entry, without workspace state."""
+
+    entry: NativeArchiveEntry
+    parse_result: ElfParseResult | None = None
+    hardening: ElfHardeningMetadata | None = None
+    reason_code: str | None = None
+
+
+@dataclass(frozen=True)
+class AuthoritativeNativeScanAnalysis:
+    """Internal results in physical ZIP order, including skips and failures."""
+
+    binaries: tuple[AuthoritativeNativeBinaryAnalysis, ...]
+    flutter_packaging: FlutterPackagingMetadata
+    total_elf_bytes_read: int
