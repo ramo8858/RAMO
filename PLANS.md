@@ -2,77 +2,78 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
-## Active plan: Milestone 6B6 Identity-3 - Physically Bound Native Payload Materialization
+## Active plan: Milestone 6B6 Identity-4 - Same-Open-Descriptor ELF Parsing
 
 ### Goal
 
-Create an internal context-managed bridge from the RAMO-owned authoritative APK snapshot and retained `NativeArchiveIdentity` to one bounded private Native payload file whose same still-open descriptor is ready for later Identity-4 ELF parsing.
+Extend the accepted Identity-3 trust chain by parsing each RAMO-owned materialized Native payload directly through its same still-open descriptor, without descriptor duplication, path reconstruction, reopen, or production integration.
 
 ### In scope
 
-- Baseline `9d1128841ead39f84b271cdef6782d67f182effa` contains the accepted authoritative snapshot and frozen per-entry physical ZIP identity.
-- Select exactly `ZipFile.infolist()[identity.physical_index]`; never search or fall back by filename.
-- Independently verify the exact Central Directory record at `identity.central_directory_offset`, then cross-check every decoder metadata field against the retained identity.
-- Stream the decoded payload into a private exclusive RAMO-owned file, verify exact size and CRC32, rewind the same descriptor, and keep it open for the context lifetime.
+- Baseline `90ba933d22ba828355b237b0d673362e0aee0654` accepts Identity-3 authoritative payload materialization.
+- Add `BoundedFileReader.from_fd()` with fstat-only validation and non-owning `io.FileIO(..., closefd=False)` wrapping.
+- Add `parse_elf_fd()` and refactor path/fd entry points onto one shared bounded parser core with identical policy and byte accounting.
+- Prove semantic parity, descriptor lifetime, no duplication/reopen, and the synthetic materializer-to-parser trust chain.
 
 ### Out of scope
 
-- Scanner/orchestration/AnalysisContext integration, SourceHealth changes, production Native analysis, or production tool reordering.
-- ELF parsing from descriptors, ELF API/hardening changes, per-entry cryptographic hashing, CVE/version/build-mode inference, or external decompression.
-- Reconciliation or Flutter semantic changes, public/report fields, physical-path exposure, dependencies, real/private APKs, network, subprocesses, staging, commits, or Kali acceptance.
+- Scanner/orchestration/AnalysisContext integration, production Native analysis/tool ordering, or SourceHealth changes.
+- Materializer/model changes, ELF result fields, hardening/rule/Flutter semantics, ABI correlation, version/CVE/package inference, findings, reports, CLI, or 6B6B completion.
+- Descriptor duplication, path reopen, `/proc/self/fd`, temporary copies, mmap, full-file buffering, dependencies, real/private APKs, network, or new subprocesses. Staging and committing require reviewed Kali results, the actual diff, and operator approval.
 
 ### Current evidence
 
-- Identity-2 retains the exact zero-based physical ordinal, absolute Central Directory offset, local-header offset, method, flags, CRC32, sizes, and normalized logical path.
-- `ZipInfo` is available as a decoder transport, but its metadata must agree exactly with the retained identity before its stream is opened.
-- Current production still relies on external extraction for `native_strings`; the internal materializer has no production caller in this task.
+- Identity-3 yields a path-free `NativeMaterializedPayload.file_descriptor`, keeps that descriptor open for its context lifetime, and removes the private file only during cleanup.
+- At the accepted baseline, `BoundedFileReader.open(path)` establishes descriptor size, bounded random-access reads, and path ownership; `parse_elf(path)` is the only parser entry point.
+- Production `native/analysis.py` still parses reconciled external paths and `native_binary` remains `UNSUPPORTED`; Identity-4 must not alter either behavior.
 
 ### Expected changes
 
 | Area | Files or modules | Intended change |
 | --- | --- | --- |
-| Primitive | `native/materialization.py` | Add exact physical-record/ZipInfo checks, bounded streaming, private exclusive output, and same-descriptor context lifetime. |
-| Focused tests | `tests/test_native_materialization_6b6i3.py` | Prove selection, mismatches, ZIP64, decoding, limits, CRC/size, destination safety, descriptor lifetime, cleanup, privacy, and scope. |
-| Plan | `PLANS.md` | Freeze Identity-3 behavior and document the later production ordering constraint, Identity-4 descriptor consumer, and 6B6B budgets. |
+| Reader | `native/reader.py` | Add strict fd argument validation, fstat size/type checks, and a non-owning closefd-false wrapper. |
+| Parser | `native/elf.py` | Add `parse_elf_fd()` and move all ELF semantics into one shared reader core while preserving `parse_elf(path)`. |
+| Focused tests | `tests/test_elf_descriptor_identity_6b6i4.py` | Prove API, parity, budgets, ownership, privacy, exception propagation, no reopen/dup, and end-to-end trust-chain behavior. |
+| Compatibility | `tests/test_native_materialization_6b6i3.py` | Replace only the obsolete deferred-parser assertion while preserving all Identity-3 security semantics. |
+| Plan | `PLANS.md` | Record the Identity-4 trust boundary and deferred 6B6B production integration. |
 
 ### Security and privacy assumptions
 
-- The supplied APK is already the RAMO-owned authoritative snapshot; Identity-3 never receives or opens the original host APK.
-- The retained identity remains authority. `ZipInfo` is transport only after exact physical-index, Central Directory, and metadata agreement.
-- Result state contains no `Path` or snapshot/materialized/destination path; the context privately owns cleanup.
-- CRC32 is explicitly verified as archive integrity only, never described as cryptographic identity.
+- Descriptor arguments are internal programmer-facing API values; bool and non-int values raise `TypeError` and negative integers raise `ValueError`.
+- Use `fstat` for validity, regular-file type, and current size. Closed descriptors and non-negative integers outside the OS descriptor range produce a symbolic `IO_ERROR`.
+- The caller/materializer retains descriptor ownership; closing the reader wrapper must never close or replace the caller descriptor.
+- `ElfParseResult` remains path-free and descriptor-free, and expected untrusted ELF failures retain existing symbolic status semantics.
 
 ### Design decisions
 
-- Open the authoritative snapshot once with read-only, binary, CLOEXEC, and NOFOLLOW flags where supported; validate the descriptor as a regular file.
-- Read only the bounded physical Central Directory record at the retained absolute offset and reuse ingestion's exact path normalization and ZIP64 ordering.
-- Call `infolist()` once, select only the retained zero-based index, and fail closed without name lookup or fallback on every mismatch.
-- Freeze the pre-decompression limit at 128 MiB and default decoded read request at 1 MiB; explicitly verify exact count, one-byte overflow probe, and streaming CRC32.
-- Generate the exclusive target solely from the trusted physical index under an existing non-symlink caller-owned directory; use 0600, CLOEXEC, NOFOLLOW, `fstat`, `fsync`, and partial-write handling.
-- Rewind the same destination descriptor to zero and yield it open. Context cleanup closes it exactly once and removes the internal file with Identity-1A exception precedence.
+- Validate the fd argument, then `os.fstat(fd)` before constructing `io.FileIO(fd, mode="rb", closefd=False)`; never call `dup`, `open`, or path resolution.
+- Apply the existing 128 MiB size limit before ELF reads and reuse every existing `ElfParserPolicy`, range, and cumulative read-accounting rule unchanged.
+- Use absolute reader seeks so parsing succeeds independently of the initial offset. The caller keeps the descriptor open and avoids concurrent seeks, reads, or writes; parsing may change its offset.
+- Centralize all structural, dynamic, symbol, import/export, GNU Build ID, and failure-result semantics in one `_parse_elf_reader()` core.
+- Keep path parsing owning through `BoundedFileReader.open()` and fd parsing non-owning through `BoundedFileReader.from_fd()`.
+- Let unexpected programming exceptions propagate through wrapper cleanup without translation; catch only existing narrowly classified reader/parser failures.
+- Carry forward the Identity-3 ordering constraint for 6B6B: analyze authoritative Native payloads before JADX or Apktool can interact with the snapshot, unless the snapshot is equivalently protected or revalidated.
 
 ### Verification
 
-- Focused synthetic tests cover exact index selection, both metadata representations, ZIP64, stored/deflated decoding, unsupported/encrypted entries, limits, streaming/CRC, destination defenses, descriptor lifetime, failure atomicity, privacy, and scope.
-- Run Identity-2, Native inventory, Flutter, coordinator, ingestion, snapshot Identity-1A/1B, path-privacy, and workspace regressions, followed by full Windows unittest discovery.
-- Run `python -m compileall -q .`, `git diff --check`, complete diff review, and cached/status checks.
-- No Kali runtime claim is made from Windows-only checks.
+- Focused synthetic tests cover fd validation/type/size, expected statuses, ownership, offset independence, path/fd parity across ELF classes/endianness/metadata, single-read and cumulative budgets, byte accounting, exception propagation, and the snapshot → preflight → materialization → still-open descriptor chain.
+- On Kali, from `/media/sf_RAMO-Work/ramo` with `PYTHONPATH=/media/sf_RAMO-Work`, run `python -m compileall -q .`, `python -m unittest -v ramo.tests.test_elf_descriptor_identity_6b6i4 ramo.tests.test_native_materialization_6b6i3`, and `python -m unittest discover -s tests` for the full regression suite.
+- On Windows, review the entire Git diff including the new test file, run `git diff --check`, and verify the index and changed-file scope. Windows is not an acceptance environment.
 
 ### Risks and rollback
 
-- Python `zipfile` supports normal APK stored/deflated entries; unsupported methods fail symbolically without external decompressors.
-- CRC32 detects archive corruption but is not attacker-resistant identity; exact physical metadata binding supplies selection integrity, not cryptographic authenticity.
-- Reverting the standalone module, focused tests, and plan restores Identity-2 with no production behavior change.
+- An owning wrapper could close the materializer descriptor; closefd-false behavior and every outcome class receive explicit lifetime tests.
+- A second parser branch could drift; parity tests compare complete frozen results and bytes-read accounting across path and fd inputs.
+- Reverting the reader constructor, parser entry/core refactor, focused tests, compatibility assertion, and plan restores the accepted Identity-3 baseline without production behavior change.
 
 ### Done criteria
 
-- Exact ordinal selection, targeted Central Directory verification, and ZipInfo cross-check all fail closed before decoding on disagreement.
-- Stored and deflated payloads stream with bounded requests into an exclusive private regular file; exact size, overflow, CRC32, fsync, and final fstat are verified.
-- The same rewound descriptor remains valid inside the context and is closed once before the materialized file is removed on exit.
-- No production caller, ELF descriptor parser, SourceHealth/report/schema/reconciliation/Flutter change, per-entry cryptographic hash, or external tool is introduced.
-- Identity-4 will consume the same still-open descriptor. 6B6B will add aggregate production budgets and SourceHealth semantics; neither is complete here.
-- Later 6B6B wiring must perform authoritative Native materialization/analysis before JADX or Apktool can interact with `source.apk`, unless the snapshot is equivalently protected or revalidated.
-- Focused and full Windows tests pass; Kali acceptance remains pending user-provided output.
+- `parse_elf_fd()` consumes the exact supplied regular descriptor through one non-owning wrapper and shares all parsing logic and resource accounting with `parse_elf(path)`.
+- Path/fd results are equivalent for parsed, malformed, unsupported, budget-exceeded, ELF32/64, LE/BE, structural, dynamic, symbol, and Build ID fixtures.
+- Caller descriptors remain open after every ordinary outcome and unexpected parser failure; materializer cleanup remains the sole owner in the end-to-end chain.
+- The chain test blocks path opens and descriptor duplication during parsing, verifies the wrapper gets the supplied descriptor, and checks that the materializer closes it and deletes its temporary file on exit. Diff review confirms no path reconstruction, temporary copy, or result-model expansion.
+- Scanner, orchestration, AnalysisContext, SourceHealth, production Native analysis, `native_binary`, reports, rules, CLI, hardening, Flutter, and materialization semantics remain unchanged.
+- Identity-4 acceptance requires passing Kali results, review of the actual diff, and operator approval before staging and committing. 6B6B remains deferred.
 
 ## Goal
 

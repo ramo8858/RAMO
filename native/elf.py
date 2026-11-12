@@ -999,71 +999,101 @@ def _parse_build_id_metadata(
     return ABSENT_ELF_BUILD_ID_METADATA
 
 
+def _parse_elf_reader(reader: BoundedFileReader) -> ElfParseResult:
+    """Parse one already-validated bounded reader through the shared core."""
+
+    try:
+        header, endian_prefix = _parse_header(reader)
+        _validate_extended_numbering(header)
+        _validate_table_offsets(header)
+        program_headers = _parse_program_headers(reader, header, endian_prefix)
+        section_headers = _parse_section_headers(reader, header, endian_prefix)
+        dynamic = _parse_dynamic_metadata(
+            reader,
+            header,
+            endian_prefix,
+            program_headers,
+        )
+        build_id_metadata = _parse_build_id_metadata(
+            reader,
+            endian_prefix,
+            program_headers,
+        )
+    except ElfReaderError as exc:
+        return _failure_result(
+            exc.status,
+            exc.reason_code,
+            file_size=reader.file_size,
+            bytes_read=reader.bytes_read,
+        )
+    except _ElfParseFailure as exc:
+        return _failure_result(
+            exc.status,
+            exc.reason_code,
+            file_size=reader.file_size,
+            bytes_read=reader.bytes_read,
+        )
+    except (OSError, struct.error):
+        return _failure_result(
+            ElfParseStatus.IO_ERROR,
+            "elf-io-error",
+            file_size=reader.file_size,
+            bytes_read=reader.bytes_read,
+        )
+
+    return ElfParseResult(
+        status=ElfParseStatus.PARSED,
+        reason_code="elf-parsed",
+        file_size=reader.file_size,
+        bytes_read=reader.bytes_read,
+        header=header,
+        program_headers=program_headers,
+        section_headers=section_headers,
+        dynamic=dynamic,
+        build_id_metadata=build_id_metadata,
+    )
+
+
+def _reader_failure_result(exc: ElfReaderError) -> ElfParseResult:
+    return _failure_result(
+        exc.status,
+        exc.reason_code,
+        file_size=exc.file_size,
+        bytes_read=0,
+    )
+
+
 def parse_elf(
     path: str | Path,
     *,
     policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
 ) -> ElfParseResult:
-    """Parse bounded structural, dynamic, and GNU Build ID ELF metadata."""
+    """Parse bounded ELF metadata from one owned path-opened reader."""
 
     try:
         reader = BoundedFileReader.open(path, policy=policy)
     except ElfReaderError as exc:
-        return _failure_result(
-            exc.status,
-            exc.reason_code,
-            file_size=exc.file_size,
-            bytes_read=0,
-        )
+        return _reader_failure_result(exc)
 
     with reader:
-        try:
-            header, endian_prefix = _parse_header(reader)
-            _validate_extended_numbering(header)
-            _validate_table_offsets(header)
-            program_headers = _parse_program_headers(reader, header, endian_prefix)
-            section_headers = _parse_section_headers(reader, header, endian_prefix)
-            dynamic = _parse_dynamic_metadata(
-                reader,
-                header,
-                endian_prefix,
-                program_headers,
-            )
-            build_id_metadata = _parse_build_id_metadata(
-                reader,
-                endian_prefix,
-                program_headers,
-            )
-        except ElfReaderError as exc:
-            return _failure_result(
-                exc.status,
-                exc.reason_code,
-                file_size=reader.file_size,
-                bytes_read=reader.bytes_read,
-            )
-        except _ElfParseFailure as exc:
-            return _failure_result(
-                exc.status,
-                exc.reason_code,
-                file_size=reader.file_size,
-                bytes_read=reader.bytes_read,
-            )
-        except (OSError, struct.error):
-            return _failure_result(
-                ElfParseStatus.IO_ERROR,
-                "elf-io-error",
-                file_size=reader.file_size,
-                bytes_read=reader.bytes_read,
-            )
+        return _parse_elf_reader(reader)
 
-        return ElfParseResult(
-            status=ElfParseStatus.PARSED,
-            reason_code="elf-parsed",
-            file_size=reader.file_size,
-            bytes_read=reader.bytes_read,
-            header=header,
-            program_headers=program_headers,
-            section_headers=section_headers,
-            dynamic=dynamic,
-            build_id_metadata=build_id_metadata,
-        )
+
+def parse_elf_fd(
+    file_descriptor: int,
+    *,
+    policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
+) -> ElfParseResult:
+    """Parse bounded ELF metadata from a caller-owned regular file descriptor.
+
+    The caller must keep the descriptor open and avoid concurrent I/O on it
+    during parsing. Parsing may change its offset; it does not close it.
+    """
+
+    try:
+        reader = BoundedFileReader.from_fd(file_descriptor, policy=policy)
+    except ElfReaderError as exc:
+        return _reader_failure_result(exc)
+
+    with reader:
+        return _parse_elf_reader(reader)

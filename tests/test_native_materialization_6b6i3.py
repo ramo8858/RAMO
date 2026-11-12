@@ -980,11 +980,12 @@ class NativeMaterializationScopeTests(unittest.TestCase):
         self.assertIn("SourceState.UNSUPPORTED", source)
         self.assertIn("native-structured-analysis-unsupported", source)
 
-    def test_elf_parser_api_is_unchanged_and_has_no_descriptor_materializer(self) -> None:
-        source = inspect.getsource(elf_module)
-        self.assertNotIn("NativeMaterializedPayload", source)
-        self.assertNotIn("materialize_native_payload", source)
-        self.assertNotIn("parse_elf_fd", source)
+    def test_descriptor_parser_remains_outside_materializer(self) -> None:
+        materializer_source = inspect.getsource(materialization)
+        self.assertNotIn("parse_elf_fd", materializer_source)
+        self.assertNotIn("ramo.native.elf", materializer_source)
+        self.assertNotIn("NativeMaterializedPayload", inspect.getsource(elf_module))
+        self.assertNotIn("materialize_native_payload", inspect.getsource(elf_module))
 
     def test_report_schema_has_no_materialization_field(self) -> None:
         report_fields = {field.name for field in fields(ReportModel)}

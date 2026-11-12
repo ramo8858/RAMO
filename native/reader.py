@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import stat
 from pathlib import Path
@@ -87,6 +88,46 @@ class BoundedFileReader:
         except OSError as exc:
             handle.close()
             raise ElfReaderError(ElfParseStatus.IO_ERROR, "elf-io-error") from exc
+
+    @classmethod
+    def from_fd(
+        cls,
+        file_descriptor: int,
+        *,
+        policy: ElfParserPolicy,
+    ) -> "BoundedFileReader":
+        """Wrap one regular caller-owned descriptor without duplication."""
+
+        if (
+            isinstance(file_descriptor, bool)
+            or not isinstance(file_descriptor, int)
+        ):
+            raise TypeError("file_descriptor must be an integer.")
+        if file_descriptor < 0:
+            raise ValueError("file_descriptor must be non-negative.")
+
+        try:
+            descriptor_stat = os.fstat(file_descriptor)
+        except (OSError, OverflowError) as exc:
+            raise ElfReaderError(ElfParseStatus.IO_ERROR, "elf-io-error") from exc
+        if not stat.S_ISREG(descriptor_stat.st_mode):
+            raise ElfReaderError(
+                ElfParseStatus.UNSUPPORTED,
+                "elf-non-regular-file",
+            )
+        file_size = descriptor_stat.st_size
+        if file_size > policy.max_file_size:
+            raise ElfReaderError(
+                ElfParseStatus.OVERSIZED,
+                "elf-file-size-limit",
+                file_size=file_size,
+            )
+
+        try:
+            handle = io.FileIO(file_descriptor, mode="rb", closefd=False)
+        except OSError as exc:
+            raise ElfReaderError(ElfParseStatus.IO_ERROR, "elf-io-error") from exc
+        return cls(handle, file_size=file_size, policy=policy)
 
     @property
     def closed(self) -> bool:
