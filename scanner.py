@@ -56,7 +56,7 @@ from ramo.core.runtime_containment import (
 )
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.core.workspace import temporary_scan_workspace
-from ramo.orchestration import analyze_layout
+from ramo.orchestration import analyze_layout, record_resource_compatibility_scan
 from ramo.reporting.json_reporter import report_to_dict
 from ramo.reporting.html_reporter import build_html_report
 from ramo.reporting.native_report import build_native_report, emit_native_report
@@ -370,76 +370,85 @@ def scan_apk(
             out.line(f"    SHA256: {report.sha256}")
             out.line("")
 
-            jadx_run = run_command(
-                out,
-                cmd=["jadx", "--deobf", str(authoritative_apk), "-d", str(jadx_dir)],
-                what="jadx (Java/Kotlin/resources decompile)",
-                timeout_seconds=timeout_seconds,
-                cwd=workspace.root,
-                resource_limits=resource_limits,
-                runtime_containment=containment,
-            )
-            report.tool_runs.append(jadx_run)
-            if jadx_run.status == "resource-limit":
-                reason_code = jadx_run.note.partition(":")[0].strip()
-                if reason_code not in RESOURCE_LIMIT_REASON_CODES | RUNTIME_REASON_CODES:
-                    reason_code = RUNTIME_MONITOR_ERROR
-                raise ResourceLimitError(
-                    reason_code,
-                    "An external analysis tool crossed a configured safety boundary.",
-                )
-            if jadx_run.status != "success":
-                report.partial_scan = True
-                report.warnings.append("jadx did not complete successfully; Java/Kotlin/resource coverage may be partial.")
-
-            audit_workspace(workspace.root, resource_limits)
-
-            apktool_layout_dir: Optional[Path] = None
-            if skip_apktool:
-                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="skipped by CLI flag"))
-                report.partial_scan = True
-                report.warnings.append("apktool step was skipped by configuration; Smali/native/resource coverage is partial.")
-            elif not tool_exists("apktool"):
-                report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="apktool not found in PATH"))
-                report.partial_scan = True
-                report.warnings.append("apktool is not available in PATH; Smali/native/resource coverage is partial.")
-            else:
-                apktool_layout_dir = apktool_dir
-                apktool_run = run_command(
+            if preflight.has_case_distinct_resources:
+                audit_workspace(workspace.root, resource_limits)
+                record_resource_compatibility_scan(
+                    report,
                     out,
-                    cmd=["apktool", "d", "-f", str(authoritative_apk), "-o", str(apktool_dir)],
-                    what="apktool (Smali/resources/native extract)",
+                    native_inventory=preflight.native_inventory,
+                    native_scan_analysis=native_scan_analysis,
+                )
+            else:
+                jadx_run = run_command(
+                    out,
+                    cmd=["jadx", "--deobf", str(authoritative_apk), "-d", str(jadx_dir)],
+                    what="jadx (Java/Kotlin/resources decompile)",
                     timeout_seconds=timeout_seconds,
                     cwd=workspace.root,
                     resource_limits=resource_limits,
                     runtime_containment=containment,
                 )
-                report.tool_runs.append(apktool_run)
-                if apktool_run.status == "resource-limit":
-                    reason_code = apktool_run.note.partition(":")[0].strip()
+                report.tool_runs.append(jadx_run)
+                if jadx_run.status == "resource-limit":
+                    reason_code = jadx_run.note.partition(":")[0].strip()
                     if reason_code not in RESOURCE_LIMIT_REASON_CODES | RUNTIME_REASON_CODES:
                         reason_code = RUNTIME_MONITOR_ERROR
                     raise ResourceLimitError(
                         reason_code,
                         "An external analysis tool crossed a configured safety boundary.",
                     )
-                if apktool_run.status != "success":
+                if jadx_run.status != "success":
                     report.partial_scan = True
-                    report.warnings.append("apktool did not complete successfully; Smali/native/resource coverage is partial.")
+                    report.warnings.append("jadx did not complete successfully; Java/Kotlin/resource coverage may be partial.")
 
-            audit_workspace(workspace.root, resource_limits)
-            layout = collect_layout(jadx_dir, apktool_layout_dir)
-            if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
-                raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
+                audit_workspace(workspace.root, resource_limits)
 
-            analyze_layout(
-                report,
-                layout,
-                out,
-                max_evidence=max_evidence,
-                native_inventory=preflight.native_inventory,
-                native_scan_analysis=native_scan_analysis,
-            )
+                apktool_layout_dir: Optional[Path] = None
+                if skip_apktool:
+                    report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="skipped by CLI flag"))
+                    report.partial_scan = True
+                    report.warnings.append("apktool step was skipped by configuration; Smali/native/resource coverage is partial.")
+                elif not tool_exists("apktool"):
+                    report.tool_runs.append(ToolRun(name="apktool", command=["apktool", "d", str(authoritative_apk)], status="skipped", note="apktool not found in PATH"))
+                    report.partial_scan = True
+                    report.warnings.append("apktool is not available in PATH; Smali/native/resource coverage is partial.")
+                else:
+                    apktool_layout_dir = apktool_dir
+                    apktool_run = run_command(
+                        out,
+                        cmd=["apktool", "d", "-f", str(authoritative_apk), "-o", str(apktool_dir)],
+                        what="apktool (Smali/resources/native extract)",
+                        timeout_seconds=timeout_seconds,
+                        cwd=workspace.root,
+                        resource_limits=resource_limits,
+                        runtime_containment=containment,
+                    )
+                    report.tool_runs.append(apktool_run)
+                    if apktool_run.status == "resource-limit":
+                        reason_code = apktool_run.note.partition(":")[0].strip()
+                        if reason_code not in RESOURCE_LIMIT_REASON_CODES | RUNTIME_REASON_CODES:
+                            reason_code = RUNTIME_MONITOR_ERROR
+                        raise ResourceLimitError(
+                            reason_code,
+                            "An external analysis tool crossed a configured safety boundary.",
+                        )
+                    if apktool_run.status != "success":
+                        report.partial_scan = True
+                        report.warnings.append("apktool did not complete successfully; Smali/native/resource coverage is partial.")
+
+                audit_workspace(workspace.root, resource_limits)
+                layout = collect_layout(jadx_dir, apktool_layout_dir)
+                if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
+                    raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
+
+                analyze_layout(
+                    report,
+                    layout,
+                    out,
+                    max_evidence=max_evidence,
+                    native_inventory=preflight.native_inventory,
+                    native_scan_analysis=native_scan_analysis,
+                )
 
             native_report = build_native_report(
                 preflight.native_inventory,

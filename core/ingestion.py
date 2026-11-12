@@ -5,8 +5,9 @@ file and its ZIP metadata without extracting or reading entry payloads. Archive
 entry destinations are rejected before normalization when they contain NUL,
 absolute, drive-letter, UNC, or traversal forms. Safe names are normalized by
 converting backslashes to forward slashes, removing empty and ``.`` segments,
-normalizing each segment to Unicode NFC, applying ``casefold()``, and joining
-segments with ``/``. The resulting key is used only for collision detection.
+normalizing each segment to Unicode NFC and joining segments with ``/``.
+Both the logical path and its casefolded destination key are checked. A narrow
+resource-name collision can pass only with external extraction disabled.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import stat
 import struct
 import unicodedata
 import zipfile
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Optional
@@ -71,6 +73,7 @@ class ApkPreflightResult:
     entry_count: int = 0
     declared_uncompressed_bytes: int = 0
     native_inventory: NativeArchiveInventory = EMPTY_NATIVE_ARCHIVE_INVENTORY
+    has_case_distinct_resources: bool = False
 
 
 class ApkPreflightError(ValueError):
@@ -107,6 +110,8 @@ class _ZipEndMetadata:
 
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_PORTABLE_RESOURCE_COMPONENT = re.compile(r"[A-Za-z0-9_-](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\Z")
+_RESERVED_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])\Z")
 _EOCD = struct.Struct("<4s4H2LH")
 _EOCD_SIGNATURE = b"PK\x05\x06"
 _MAX_ZIP_COMMENT_BYTES = (1 << 16) - 1
@@ -907,8 +912,61 @@ def normalize_archive_entry_path(name: str) -> str:
     encodings are intentionally not decoded.
     """
 
-    logical_path = _safe_logical_archive_path(name)
-    return "/".join(part.casefold() for part in logical_path.split("/"))
+    return _safe_logical_archive_path(name).casefold()
+
+
+def _directory_name(info: zipfile.ZipInfo) -> bool:
+    return info.orig_filename.endswith(("/", "\\"))
+
+
+def _collision_kind(first_name: str, first_path: str, name: str, path: str) -> str:
+    """Classify a pair that already shares a folded destination key."""
+    if first_name == name:
+        return "exact-duplicate"
+    if first_name.endswith(("/", "\\")) != name.endswith(("/", "\\")):
+        return "file-directory-alias"
+    for raw in (first_name, name):
+        if "\\" in raw or any(part in {"", "."} for part in raw.removesuffix("/").split("/")):
+            return "separator-or-dot-alias"
+    if unicodedata.normalize("NFC", first_name) != first_name or unicodedata.normalize("NFC", name) != name:
+        return "unicode-normalization-alias"
+    if first_path == path:
+        return "logical-path-alias"
+    if first_path.isascii() and path.isascii():
+        return "ascii-case-only"
+    return "unicode-casefold"
+
+
+def _portable_resource_file(info: zipfile.ZipInfo, logical_path: str) -> bool:
+    if (
+        not logical_path.startswith("res/")
+        or logical_path.casefold().endswith(".so")
+        or _directory_name(info)
+        or info.external_attr & 0x10  # DOS directory attribute
+        or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG}
+    ):
+        return False
+    return all(
+        _PORTABLE_RESOURCE_COMPONENT.fullmatch(part) is not None
+        and _RESERVED_DEVICE_NAME.fullmatch(part.partition(".")[0].upper()) is None
+        for part in logical_path.split("/")
+    )
+
+
+def _has_file_directory_conflict(
+    folded_paths: dict[str, str],
+    logical_entries: dict[str, zipfile.ZipInfo],
+) -> bool:
+    # Search for descendants without allocating every prefix of each ZIP name.
+    ordered = sorted(folded_paths)
+    for key in ordered:
+        if _directory_name(logical_entries[folded_paths[key]]):
+            continue
+        prefix = key + "/"
+        index = bisect_left(ordered, prefix)
+        if index < len(ordered) and ordered[index].startswith(prefix):
+            return True
+    return False
 
 
 def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
@@ -1128,7 +1186,9 @@ def preflight_apk(
                     "The APK exceeds the configured ZIP entry-count limit.",
                 )
 
-            seen_destinations: set[str] = set()
+            logical_entries: dict[str, zipfile.ZipInfo] = {}
+            folded_paths: dict[str, str] = {}
+            has_case_distinct_resources = False
             declared_total = 0
             local_spans: list[tuple[int, int]] = []
             central_directory_offset = archive.start_dir
@@ -1136,29 +1196,45 @@ def preflight_apk(
             with candidate.open("rb") as archive_handle:
                 for info in entries:
                     try:
-                        destination = normalize_archive_entry_path(info.orig_filename)
+                        logical_path = _safe_logical_archive_path(info.orig_filename)
                     except UnsafeArchivePath:
                         return _failure(
                             "unsafe-entry-path",
                             "The APK contains an unsafe archive entry path.",
                         )
-                    if destination in seen_destinations:
-                        return _failure(
-                            "duplicate-entry-destination",
-                            "Multiple archive entries resolve to the same normalized destination.",
-                        )
-                    seen_destinations.add(destination)
-
                     if _is_zip_symlink(info):
                         return _failure(
                             "zip-symlink",
                             "ZIP symbolic-link entries are unsupported.",
                         )
+                    if info.create_system == 3 and stat.S_IFMT(info.external_attr >> 16) not in {
+                        0, stat.S_IFREG, stat.S_IFDIR,
+                    }:
+                        return _failure("unsafe-entry-type", "The APK contains a non-regular ZIP entry type.")
                     if info.flag_bits & _ENCRYPTED_FLAG:
                         return _failure(
                             "encrypted-entry",
                             "Encrypted ZIP entries are unsupported.",
                         )
+
+                    destination = logical_path.casefold()
+                    first_path = logical_path if logical_path in logical_entries else folded_paths.get(destination)
+                    if first_path is not None:
+                        first = logical_entries[first_path]
+                        collision = _collision_kind(first.orig_filename, first_path, info.orig_filename, logical_path)
+                        if not (
+                            collision == "ascii-case-only"
+                            and first_path.rpartition("/")[0] == logical_path.rpartition("/")[0]
+                            and _portable_resource_file(first, first_path)
+                            and _portable_resource_file(info, logical_path)
+                        ):
+                            return _failure(
+                                "duplicate-entry-destination",
+                                f"Multiple archive entries resolve to the same normalized destination ({collision}).",
+                            )
+                        has_case_distinct_resources = True
+                    logical_entries[logical_path] = info
+                    folded_paths.setdefault(destination, logical_path)
 
                     limit_failure = _validate_entry_limits(info, limits)
                     if limit_failure is not None:
@@ -1188,6 +1264,11 @@ def preflight_apk(
                         "invalid-zip",
                         "Archive entry data ranges overlap.",
                     )
+            if _has_file_directory_conflict(folded_paths, logical_entries):
+                return _failure(
+                    "file-directory-destination-conflict",
+                    "An archive file conflicts with a directory needed by another entry.",
+                )
 
             return ApkPreflightResult(
                 ok=True,
@@ -1196,6 +1277,7 @@ def preflight_apk(
                 entry_count=len(entries),
                 declared_uncompressed_bytes=declared_total,
                 native_inventory=native_inventory,
+                has_case_distinct_resources=has_case_distinct_resources,
             )
     except (EOFError, OSError, struct.error, zipfile.BadZipFile, zipfile.LargeZipFile):
         return _failure(

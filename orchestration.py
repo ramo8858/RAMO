@@ -345,6 +345,44 @@ def record_file_source_health(
             )
 
 
+def record_resource_compatibility_scan(
+    report: ReportModel,
+    out: Output,
+    *,
+    native_inventory: NativeArchiveInventory,
+    native_scan_analysis: AuthoritativeNativeScanAnalysis,
+) -> None:
+    """Report authoritative coverage when resource extraction is unverified."""
+    reason = "resource-case-extraction-unverified"
+    note = "JADX and Apktool were skipped because output identity is unverified for case-distinct resource names."
+    report.tool_runs.extend(
+        ToolRun(name=tool, command=[], status="skipped", note=f"[{reason}] {note}")
+        for tool in ("jadx", "apktool")
+    )
+    report.partial_scan = True
+    layout = DecompiledLayout()
+    populate_coverage(report, layout, native_inventory)
+    ctx = AnalysisContext(report, layout, out, native_scan_analysis=native_scan_analysis)
+    ctx.add_warning(f"[{reason}] {note} Extraction-dependent checks were not evaluated.")
+
+    unavailable = ["jadx_source", "apktool_tree", "manifest", "network_security_config", "resource_text"]
+    if native_inventory.complete and native_inventory.total_native_count == 0:
+        apply_native_inventory_health(ctx, native_inventory, reconcile_native_inventory(native_inventory, layout))
+    else:
+        unavailable.append("native_strings")
+    for source_id in unavailable:
+        ctx.source_health.record_item(
+            source_id,
+            SourceState.MISSING,
+            item_key=reason,
+            reason_codes=(reason,),
+            coverage_notes=(note,),
+            skipped=True,
+        )
+    _record_native_binary_health(ctx, native_inventory)
+    ctx.emit_source_results()
+
+
 def analyze_layout(
     report: ReportModel,
     layout: DecompiledLayout,
