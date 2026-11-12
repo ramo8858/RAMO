@@ -2,6 +2,17 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-1: bounded Flutter static evidence
+
+- Start at `f3f238d86326551027259cf9ef249ba8b19c686a` with a clean worktree and index. Keep both evidence paths opt-in and internal. Production scanning, rules, Native engine analysis and report schemas retain their existing behavior.
+- Build an asset metadata inventory in physical ZIP order. Publish it only after complete APK preflight and reconciliation of retained physical records. Bound retained names and directory alias accounting. Record exact manifest presence without opening any asset payload.
+- Inspect file-backed read-only `PT_LOAD` ranges in canonical `libapp.so` candidates through the authoritative materialization descriptor. Require a supported matching ELF ABI. Publish only offsets, lengths and categories after materialization cleanup. The classification does not establish ownership, Dart semantics or vulnerability status.
+- Bound individual reads, ranges, files, batch bytes and retained indicators. Preserve physical Native processing order and reserve the existing ELF read capacity for subsequent eligible Native candidates before charging Flutter reads. Preserve coverage gaps from omitted entries, skipped analysis, integrity failures and cleanup failures.
+- Asset limits are 256 file records, 1,024 UTF-8 bytes and 32 components per path, and 1,024 directory prefix claims. File sizes are declared ZIP metadata. Manifest names can be observed outside the retained file rows. A known case or Unicode directory alias withholds the asset result, while bounded accounting that stops early marks coverage partial. APK preflight rejection or a detected input change produces no inventory.
+- Evidence limits are 64 KiB per read, 256 KiB per range, 1 MiB per file, 4 MiB per batch, 512 bytes per printable run, and 128 indicators per file or 512 per batch. Flutter reads are included in the existing Native read ceiling and measured separately from structural ELF reads. Earlier candidates can exhaust Native capacity. An eligible unpaired `libapp.so` can contribute indicators while packaging remains partial. `Observed` describes the selected ranges only.
+- A synthetic 256 KiB range containing one oversized run took a median of 30.92 ms over seven Windows reads. The isolated evidence call peaked at 134.45 KiB of Python allocations in `tracemalloc`. This excludes APK materialization, ELF parsing and process RSS.
+- Windows 11 / Python 3.14.6: `compileall`, 18 focused cases, 775 Native, ELF and APK compatibility cases with 3 skips, 1,404 full discovery cases with 35 skips, and `git diff --check` passed. The final suites use synthetic APK, ZIP and ELF fixtures. Independent Kali verification remains pending.
+
 ## DEX-3C2: synthetic WebView debugging detection from accepted Java
 
 - Start at `16f42c256a145d986bd07a07e50ae922ccdbea07` with a clean worktree and index. Share the existing `V6-WEBVIEW-DEBUGGING` pattern, line matching, metadata and 20-per-file / 40-total evidence caps. Keep the production rule's input, full-line snippets and behavior. The pattern is case-insensitive and line-based. A literal `true` is required. Some inline comments and string literals can match the legacy lexical search.

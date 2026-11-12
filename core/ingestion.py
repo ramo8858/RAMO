@@ -20,9 +20,9 @@ import unicodedata
 import zipfile
 from bisect import bisect_left
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import BinaryIO, Optional
+from typing import BinaryIO, Literal, Optional
 
 from ramo.native.models import (
     DEFAULT_NATIVE_INVENTORY_POLICY,
@@ -65,6 +65,39 @@ DEFAULT_APK_PREFLIGHT_LIMITS = ApkPreflightLimits()
 
 
 @dataclass(frozen=True)
+class FlutterAssetPolicy:
+    """Limits for the opt-in Flutter asset metadata inventory."""
+
+    max_retained_files: int = 256
+    max_path_bytes: int = 1024
+    max_path_components: int = 32
+    max_directory_prefixes: int = 1024
+
+    def __post_init__(self) -> None:
+        for name, value in vars(self).items():
+            if type(value) is not int or not 0 < value <= getattr(type(self), name):
+                raise ValueError(f"Invalid Flutter asset limit: {name}.")
+
+
+@dataclass(frozen=True)
+class FlutterAssetEntry:
+    identity: _PhysicalZipRecord = field(repr=False)
+    logical_path: str
+    category: str
+
+
+@dataclass(frozen=True)
+class FlutterAssetInventory:
+    """ZIP metadata only. Asset contents and their interpretation are unverified."""
+
+    coverage: Literal["observed", "partial", "unavailable", "absent"]
+    entries: tuple[FlutterAssetEntry, ...] = ()
+    omitted_files: int = 0
+    manifests_present: tuple[str, ...] = ()
+    reason_codes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ApkPreflightResult:
     """Stable scanner-facing outcome for an APK preflight."""
 
@@ -75,6 +108,7 @@ class ApkPreflightResult:
     declared_uncompressed_bytes: int = 0
     native_inventory: NativeArchiveInventory = EMPTY_NATIVE_ARCHIVE_INVENTORY
     has_case_distinct_resources: bool = False
+    flutter_assets: FlutterAssetInventory | None = field(default=None, repr=False)
 
 
 class ApkPreflightError(ValueError):
@@ -1161,14 +1195,143 @@ def _validate_local_file_header(
     return None, (header_offset, data_end)
 
 
+_FLUTTER_ASSET_ROOT = "assets/flutter_assets"
+_FLUTTER_ASSET_MANIFESTS = frozenset((
+    "AssetManifest.bin", "AssetManifest.json", "FontManifest.json", "NativeAssetsManifest.json",
+))
+_FLUTTER_ASSET_TYPES = {
+    "image": frozenset(("avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp")),
+    "font": frozenset(("otf", "ttf", "woff", "woff2")),
+    "text": frozenset(("csv", "html", "json", "txt", "xml", "yaml", "yml")),
+}
+
+
+def _flutter_asset_root(path: str) -> str:
+    return "/".join(path.split("/", 2)[:2])
+
+
+class _FlutterAssetAccumulator:
+    """Join a bounded set of physical records to preflight-validated ZIP entries."""
+
+    def __init__(self, policy: FlutterAssetPolicy) -> None:
+        self.policy = policy
+        self.pending: dict[int, _PhysicalZipRecord] = {}
+        self.entries: list[FlutterAssetEntry] = []
+        self.manifests: set[str] = set()
+        self.prefixes: dict[str, str] = {}
+        self.root_present = False
+        self.omitted_files = 0
+        self.reasons: set[str] = set()
+        self.failure: str | None = None
+
+    def _name_limit(self, physical_name: str, logical_path: str) -> str | None:
+        for path in (physical_name, logical_path):
+            if len(path) > self.policy.max_path_bytes or len(path.encode("utf-8")) > self.policy.max_path_bytes:
+                return "flutter-asset-path-limit"
+        if logical_path.count("/") >= self.policy.max_path_components:
+            return "flutter-asset-depth-limit"
+        return None
+
+    def observe_physical(self, record: _PhysicalZipRecord, logical_path: str) -> None:
+        if (
+            len(self.pending) < self.policy.max_retained_files
+            and logical_path.startswith(_FLUTTER_ASSET_ROOT + "/")
+            and not record.name.endswith(("/", "\\"))
+            and self._name_limit(record.name, logical_path) is None
+        ):
+            self.pending[record.ordinal] = record
+
+    def _check_prefixes(self, physical_name: str, logical_path: str, is_directory: bool) -> None:
+        raw_parts = [part for part in physical_name.replace("\\", "/").split("/") if part not in ("", ".")]
+        logical_parts = logical_path.split("/")
+        raw_prefix = logical_prefix = ""
+        for raw, logical in zip(raw_parts, logical_parts if is_directory else logical_parts[:-1]):
+            raw_prefix = f"{raw_prefix}/{raw}" if raw_prefix else raw
+            logical_prefix = f"{logical_prefix}/{logical}" if logical_prefix else logical
+            key = logical_prefix.casefold()
+            previous = self.prefixes.get(key)
+            if previous is not None and previous != raw_prefix:
+                self.failure = "flutter-asset-directory-alias"
+                return
+            if previous is None:
+                if len(self.prefixes) == self.policy.max_directory_prefixes:
+                    self.reasons.add("flutter-asset-prefix-limit")
+                    return
+                self.prefixes[key] = raw_prefix
+
+    def observe_validated(self, ordinal: int, info: zipfile.ZipInfo, _data_start: int) -> None:
+        record = self.pending.pop(ordinal, None)
+        if record is not None and not record.matches(info):
+            self.failure = "flutter-asset-physical-mismatch"
+            return
+        logical_path = _safe_logical_archive_path(info.orig_filename)
+        root = _flutter_asset_root(logical_path)
+        if root.casefold() != _FLUTTER_ASSET_ROOT:
+            return
+        is_directory = _directory_name(info)
+        if logical_path == root and not is_directory:
+            return
+
+        name_limit = self._name_limit(info.orig_filename, logical_path)
+        if name_limit is None:
+            self._check_prefixes(info.orig_filename, logical_path, is_directory)
+        else:
+            self.reasons.add(name_limit)
+        if root != _FLUTTER_ASSET_ROOT:
+            return
+        self.root_present = True
+        unix_type = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if (unix_type and (unix_type == stat.S_IFDIR) != is_directory) or (is_directory and info.file_size):
+            self.failure = "flutter-asset-entry-type-mismatch"
+            return
+        if is_directory:
+            return
+
+        relative = logical_path[len(_FLUTTER_ASSET_ROOT) + 1:]
+        is_manifest = relative in _FLUTTER_ASSET_MANIFESTS
+        if is_manifest:
+            self.manifests.add(relative)
+        if record is not None:
+            _, dot, extension = relative.rsplit("/", 1)[-1].rpartition(".")
+            suffix = extension.lower() if dot else ""
+            category = "manifest" if is_manifest else next(
+                (kind for kind, types in _FLUTTER_ASSET_TYPES.items() if suffix in types), "other",
+            )
+            self.entries.append(FlutterAssetEntry(record, logical_path, category))
+        else:
+            self.omitted_files += 1
+            if name_limit is None:
+                if len(self.entries) == self.policy.max_retained_files:
+                    self.reasons.add("flutter-asset-file-limit")
+                else:
+                    self.failure = "flutter-asset-physical-mismatch"
+
+    def build(self) -> FlutterAssetInventory:
+        if self.pending:
+            return FlutterAssetInventory("unavailable", reason_codes=("flutter-asset-physical-mismatch",))
+        if self.failure is not None:
+            return FlutterAssetInventory("unavailable", reason_codes=(self.failure,))
+        if not self.root_present:
+            return FlutterAssetInventory("absent")
+        return FlutterAssetInventory(
+            "partial" if self.reasons else "observed",
+            tuple(self.entries),
+            self.omitted_files,
+            tuple(sorted(self.manifests)),
+            tuple(sorted(self.reasons)),
+        )
+
+
 def preflight_apk(
     apk_path: Path,
     *,
     limits: ApkPreflightLimits = DEFAULT_APK_PREFLIGHT_LIMITS,
     native_policy: NativeInventoryPolicy = DEFAULT_NATIVE_INVENTORY_POLICY,
+    flutter_asset_policy: FlutterAssetPolicy | None = None,
 ) -> ApkPreflightResult:
     """Validate APK/ZIP metadata without extracting or reading entry payloads."""
 
+    assets = _FlutterAssetAccumulator(flutter_asset_policy) if flutter_asset_policy is not None else None
     candidate = Path(apk_path).expanduser()
     try:
         path_stat = os.lstat(candidate)
@@ -1190,12 +1353,37 @@ def preflight_apk(
 
     try:
         with candidate.open("rb") as archive_handle:
-            return _preflight_open_apk(
+            if assets is not None:
+                opened_stat = os.fstat(archive_handle.fileno())
+                if (
+                    not stat.S_ISREG(opened_stat.st_mode)
+                    or path_stat.st_size != opened_stat.st_size
+                    or not _meaningful_identity_matches(path_stat, opened_stat)
+                ):
+                    return _failure(
+                        "apk-changed-during-preflight", "The APK changed before metadata validation.",
+                    )
+            result = _preflight_open_apk(
                 archive_handle,
                 archive_size=path_stat.st_size,
                 limits=limits,
                 native_policy=native_policy,
+                observe_physical=assets.observe_physical if assets is not None else None,
+                observe_validated=assets.observe_validated if assets is not None else None,
             )
+            if result.ok and assets is not None:
+                final_stat = os.fstat(archive_handle.fileno())
+                if (
+                    not stat.S_ISREG(final_stat.st_mode)
+                    or opened_stat.st_size != final_stat.st_size
+                    or not _meaningful_identity_matches(opened_stat, final_stat)
+                    or not _modification_metadata_matches(opened_stat, final_stat)
+                ):
+                    return _failure(
+                        "apk-changed-during-preflight", "The APK changed during metadata validation.",
+                    )
+                return replace(result, flutter_assets=assets.build())
+            return result
     except OSError:
         return _failure(
             "invalid-zip",

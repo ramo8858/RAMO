@@ -5,7 +5,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from ramo.native.elf import parse_elf, parse_elf_fd
-from ramo.native.flutter import identify_flutter_packaging
+from ramo.native.flutter import (
+    LIBAPP_BASENAME,
+    _standard_flutter_location,
+    identify_flutter_packaging,
+)
+from ramo.native.flutter_evidence import (
+    FlutterBinaryEvidence,
+    FlutterEvidenceBatch,
+    FlutterEvidencePolicy,
+    descriptor_stamp,
+    inspect_flutter_binary,
+)
 from ramo.native.hardening import evaluate_elf_hardening
 from ramo.native.inventory import NativeReconciliation, ReconciledNativeEntry
 from ramo.native.materialization import (
@@ -150,6 +161,7 @@ def analyze_authoritative_native(
     *,
     policy: NativeIntegrationPolicy = DEFAULT_NATIVE_INTEGRATION_POLICY,
     elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
+    flutter_evidence_policy: FlutterEvidencePolicy | None = None,
 ) -> AuthoritativeNativeScanAnalysis:
     """Analyze an accepted inventory against the private preflight snapshot."""
 
@@ -158,10 +170,24 @@ def analyze_authoritative_native(
         raise RuntimeError("Authoritative Native inventory repeats a physical ordinal.")
 
     binaries: list[AuthoritativeNativeBinaryAnalysis] = []
+    flutter_binaries: list[FlutterBinaryEvidence] = []
+    flutter_bytes_read = 0
+    flutter_indicator_count = 0
     parser_invocations = 0
     total_elf_bytes_read = 0
+    size_limit = min(NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES, elf_policy.max_file_size)
+    eligible_left = (
+        sum(entry.uncompressed_size <= size_limit for entry in entries)
+        if flutter_evidence_policy is not None else 0
+    )
     for entry in entries:
-        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read
+        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read
+        if flutter_evidence_policy is not None:
+            eligible_left -= entry.uncompressed_size <= size_limit
+            location = _standard_flutter_location(entry.logical_path)
+            flutter_abi = location[0] if location and location[1] == LIBAPP_BASENAME else None
+        else:
+            flutter_abi = None
         if entry.uncompressed_size > NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES:
             reason = "native-materialization-oversized"
         elif entry.uncompressed_size > elf_policy.max_file_size:
@@ -174,18 +200,55 @@ def analyze_authoritative_native(
             reason = None
 
         parse_result = None
+        flutter_result = None
         if reason is None:
             try:
                 with materialize_native_payload(authoritative_apk, entry, destination_directory) as payload:
+                    stamp = None
+                    if flutter_abi is not None:
+                        try:
+                            stamp = descriptor_stamp(payload.file_descriptor)
+                        except OSError:
+                            pass  # Preserve the independent Native parser outcome.
                     parser_invocations += 1
                     parse_result = parse_elf_fd(payload.file_descriptor, policy=elf_policy)
                     _validate_parser_result(parse_result, entry, elf_policy, allow_unknown_io_size=True)
                     if parse_result.bytes_read > remaining:
                         raise RuntimeError("Native ELF read accounting exceeded its integration policy.")
                     total_elf_bytes_read += parse_result.bytes_read
+                    if flutter_abi is not None and flutter_evidence_policy is not None:
+                        # Reserve worst-case reads for every later Native candidate
+                        # that could still use a parser slot. Flutter uses only slack.
+                        later_slots = min(eligible_left, policy.max_full_parse_results - parser_invocations)
+                        reserved_bytes = later_slots * elf_policy.max_total_read_bytes
+                        native_slack = remaining - parse_result.bytes_read - reserved_bytes
+                        flutter_result = inspect_flutter_binary(
+                            payload.file_descriptor,
+                            entry.identity,
+                            flutter_abi,
+                            parse_result,
+                            elf_policy=elf_policy,
+                            policy=flutter_evidence_policy,
+                            expected_stamp=stamp,
+                            byte_limit=min(
+                                native_slack, flutter_evidence_policy.max_batch_bytes - flutter_bytes_read,
+                            ),
+                            indicator_limit=flutter_evidence_policy.max_batch_indicators - flutter_indicator_count,
+                        )
+                        flutter_bytes_read += flutter_result.bytes_read
             except NativeMaterializationError as exc:
                 # Exit can fail after a valid parser result. Keep its bytes charged.
                 reason = exc.reason_code
+
+        if flutter_abi is not None:
+            if reason is not None:
+                flutter_result = FlutterBinaryEvidence(
+                    entry.identity, flutter_abi, "unavailable", (reason,),
+                    bytes_read=flutter_result.bytes_read if flutter_result is not None else 0,
+                )
+            if flutter_result is not None:
+                flutter_binaries.append(flutter_result)
+                flutter_indicator_count += len(flutter_result.indicators)
 
         hardening = (
             evaluate_elf_hardening(parse_result)
@@ -198,4 +261,8 @@ def analyze_authoritative_native(
         binaries=tuple(binaries),
         flutter_packaging=identify_flutter_packaging(inventory),
         total_elf_bytes_read=total_elf_bytes_read,
+        flutter_evidence=(
+            FlutterEvidenceBatch(tuple(flutter_binaries), inventory.complete, flutter_bytes_read)
+            if flutter_evidence_policy is not None else None
+        ),
     )

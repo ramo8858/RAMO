@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ramo.native.flutter_evidence import FlutterEvidenceBatch
 
 
 MIB = 1024 * 1024
@@ -523,3 +527,4 @@ class AuthoritativeNativeScanAnalysis:
     binaries: tuple[AuthoritativeNativeBinaryAnalysis, ...]
     flutter_packaging: FlutterPackagingMetadata
     total_elf_bytes_read: int
+    flutter_evidence: FlutterEvidenceBatch | None = field(default=None, repr=False)
