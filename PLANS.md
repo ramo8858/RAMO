@@ -2,6 +2,17 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## DEX-3C2: synthetic WebView debugging detection from accepted Java
+
+- Start at `16f42c256a145d986bd07a07e50ae922ccdbea07` with a clean worktree and index. Share the existing `V6-WEBVIEW-DEBUGGING` pattern, line matching, metadata and 20-per-file / 40-total evidence caps. Keep the production rule's input, full-line snippets and behavior. The pattern is case-insensitive and line-based. A literal `true` is required. Some inline comments and string literals can match the legacy lexical search.
+- Add a private, test-only DEX-3B consumer and preview. Stream strict UTF-8 lines from each bounded file, keep only opaque IDs and line numbers for matches, and return the bounded integer required by DEX-3B. Publish a preview only after the handoff commits. Keep logical IDs out of filesystem evidence paths. The preview treats recovered Java coverage as PARTIAL and app ownership as unverified. A match yields the existing REVIEW outcome. No match yields UNKNOWN.
+- The preview enforces 20 matches per file and 40 across the batch, then drains verified evidence without further matching. Its cooperative deadline starts before evaluation and is checked during line iteration. Legacy search retains its existing limit order, including the per-file break taking precedence when both limits are reached on one hit.
+- Verify lexical parity and transactional behavior with synthetic Java, DEX and fake JADX. Test output quarantine, rollback, deadlines, budgets and privacy. DEX-3C1 sandboxing and DEX-3D production reporting are deferred.
+- Windows 11 / Python 3.14.6: `compileall` exit 0, focused preview 10 cases exit 0, grouped DEX/runtime/rule/health regressions 279 cases with 24 skips exit 0, and full discovery 1,385 cases with 35 skips exit 0. The first grouped run failed the existing timing-sensitive output-versus-CPU precedence test. Its isolated rerun and both subsequent suites passed. A 240-case synthetic comparison of `search_text_files` matched the approved baseline.
+- Independent Kali validation reported before final review corrections: 10 focused cases and 279 regression cases passed. Full discovery passed with 1,385 cases and one skip.
+- Final review restores the legacy guard for empty or `None` text reader results. Preview coverage remains PARTIAL even when every delivered file was searched. Production `SourceResult` validation requires at least one failed or skipped item for PARTIAL. A private preview coverage record expresses this scope limitation while counting only delivered files actually skipped by the evidence cap. The production validation contract remains in force.
+- Final review on Windows: `compileall`, 11 focused cases, 301 regression cases with 24 skips, full discovery of 1,386 cases with 35 skips, and `git diff --check` all exited 0. The independent Kali results above precede these corrections.
+
 ## DEX-3B: private Java evidence handoff
 
 - Baseline `19c664f35c0df63f4e52e8b7c512fc2372fd5bed`; start with a clean worktree and index. Keep the DEX-2C selection predicate as the single source of the optional accepted-file ledger. Bind each file and its directory chain to the verified DEX identity and the originally inspected raw bytes.

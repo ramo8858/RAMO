@@ -100,7 +100,7 @@ class _WindowsDescriptorModel:
         return (self.directories[dir_fd] / name).lstat()
 
 
-class DexJavaEvidenceTests(DexFixture):
+class _DexJavaEvidenceFixture(DexFixture):
     def setUp(self):
         super().setUp()
         self.script = self.root / "synthetic-jadx.py"
@@ -114,7 +114,8 @@ class DexJavaEvidenceTests(DexFixture):
     def add_plan(self, dex, files, *, exit_code=0):
         self.plans[hashlib.sha256(dex).hexdigest()] = (exit_code, files)
 
-    def run_fake(self, consumer=None, *, limits=dex_jadx.JadxLimits()):
+    @contextmanager
+    def fake_jadx(self, *, handoff: bool):
         real_popen = subprocess.Popen
 
         def start(command, **kwargs):
@@ -128,15 +129,19 @@ class DexJavaEvidenceTests(DexFixture):
             stack.enter_context(patch.object(dex_jadx, "_resolve_jadx", return_value=Path(sys.executable).resolve()))
             stack.enter_context(patch.object(dex_jadx, "create_runtime_containment", return_value=TestRuntimeContainment()))
             stack.enter_context(patch.object(subprocess, "Popen", side_effect=start))
-            if consumer is None:
-                return dex_jadx.evaluate_dex_jadx(self.apk, trusted_offline_environment=True, limits=limits)
-            if os.name == "nt":
+            if handoff and os.name == "nt":
                 model = _WindowsDescriptorModel()
                 stack.callback(self.assertEqual, model.directories, {})
                 stack.callback(self.assertEqual, model.files, {})
                 stack.enter_context(patch.object(java_evidence, "os", model))
                 stack.enter_context(patch.object(java_evidence, "_supports_evidence_reading", return_value=True))
                 stack.enter_context(patch.object(dex_jadx, "_supports_evidence_reading", return_value=True))
+            yield
+
+    def run_fake(self, consumer=None, *, limits=dex_jadx.JadxLimits()):
+        with self.fake_jadx(handoff=consumer is not None):
+            if consumer is None:
+                return dex_jadx.evaluate_dex_jadx(self.apk, trusted_offline_environment=True, limits=limits)
             return dex_jadx._evaluate_dex_jadx_with_evidence(
                 self.apk, consumer, trusted_offline_environment=True, limits=limits,
             )
@@ -144,6 +149,8 @@ class DexJavaEvidenceTests(DexFixture):
     def output(self, name="safe/Good.java"):
         return self.launches[-1] / "jadx" / "sources" / name
 
+
+class DexJavaEvidenceTests(_DexJavaEvidenceFixture):
     def assert_failure(self, pair, reason):
         evaluation, handoff = pair
         self.assertEqual((handoff.status, handoff.reason, handoff.values), ("failed", reason, ()))

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from ramo.core.context import AnalysisContext
 from ramo.core.source_health import SourceHealthTracker
@@ -25,7 +26,7 @@ from ramo.output import Output
 from ramo.parsers.manifest import parse_manifest
 from ramo.parsers.network_security import parse_network_security
 from ramo.search.binary import inspect_binary_sources, search_binary_strings
-from ramo.search.text import inspect_text_sources, search_text_files
+from ramo.search.text import _iter_text_matches, inspect_text_sources, search_text_files
 
 
 def make_report() -> ReportModel:
@@ -41,6 +42,18 @@ def make_context(report: ReportModel, layout: DecompiledLayout) -> AnalysisConte
 
 
 class SourceErrorPropagationTests(unittest.TestCase):
+    def test_text_search_skips_empty_and_none_reader_results_before_matching(self) -> None:
+        lines = ("// needle", "needle")
+        regexes = [re.compile("needle")]
+        with (
+            patch("ramo.search.text.read_text_lines_cached", side_effect=[(), None, lines]),
+            patch("ramo.search.text._iter_text_matches", wraps=_iter_text_matches) as matcher,
+        ):
+            hits = search_text_files(["empty.java", "missing.java", "readable.java"], regexes=regexes)
+
+        matcher.assert_called_once_with(lines, regexes=regexes, skip_line_regexes=())
+        self.assertEqual([(hit.path, hit.line_no, hit.snippet) for hit in hits], [("readable.java", 2, "needle")])
+
     def test_11_text_readable_zero_hits_is_complete(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "Foo.java"

@@ -8,6 +8,7 @@ Moved from RAMO_V5.py section:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -137,6 +138,21 @@ def should_skip_line(line: str, skip_line_regexes: Sequence[Pattern[str]]) -> bo
     return any(regex.search(line) for regex in skip_line_regexes)
 
 
+def _iter_text_matches(
+    lines: Iterable[str], *, regexes: Sequence[Pattern[str]],
+    skip_line_regexes: Sequence[Pattern[str]] = (),
+) -> Iterator[tuple[int, str, re.Match[str]]]:
+    """Yield the first match per eligible line without reading a filesystem path."""
+    for line_no, line in enumerate(lines, start=1):
+        if should_skip_line(line, skip_line_regexes):
+            continue
+        for regex in regexes:
+            match = regex.search(line)
+            if match is not None:
+                yield line_no, line, match
+                break
+
+
 def search_text_files(
     paths: Sequence[str],
     *,
@@ -153,17 +169,9 @@ def search_text_files(
         if not lines:
             continue
         per_file = 0
-        for idx, line in enumerate(lines, start=1):
-            if should_skip_line(line, skip_line_regexes):
-                continue
-            first_match = None
-            for regex in regexes:
-                match = regex.search(line)
-                if match:
-                    first_match = match
-                    break
-            if first_match is None:
-                continue
+        for idx, line, first_match in _iter_text_matches(
+            lines, regexes=regexes, skip_line_regexes=skip_line_regexes,
+        ):
             if capture_mode == "match":
                 snippet = first_match.group(0)
             elif capture_mode == "value":

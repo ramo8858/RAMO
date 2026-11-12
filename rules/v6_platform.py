@@ -13,6 +13,20 @@ from ramo.search.filters import is_library_component_name
 from ramo.rules.detectors_platform import find_raw_sql_concat_hits, find_webview_js_interface_hits
 
 
+_WEBVIEW_DEBUGGING_PATTERNS = compile_any_regex([
+    r"setWebContentsDebuggingEnabled\s*\(\s*true\s*\)",
+], ignore_case=True)
+_WEBVIEW_DEBUGGING_MAX_PER_FILE = 20
+_WEBVIEW_DEBUGGING_MAX_TOTAL = 40
+_WEBVIEW_DEBUGGING_FINDING = {
+    "rule_id": "V6-WEBVIEW-DEBUGGING",
+    "title": "Remote WebView debugging enabled",
+    "severity": "Medium",
+    "confidence": "High",
+    "status": "Enabled",
+}
+
+
 def run_v6_platform_rules(ctx: AnalysisContext) -> None:
     ctx.emit_category("V6")
     refs = MASVS_REFS["V6"]
@@ -198,19 +212,15 @@ def run_v6_platform_rules(ctx: AnalysisContext) -> None:
             tags=["platform", "webview", "file-access", "misconfiguration"],
         )
 
-    webview_debug_patterns = compile_any_regex([
-        r"setWebContentsDebuggingEnabled\s*\(\s*true\s*\)",
-    ], ignore_case=True)
-    webview_debug_hits = search_text_files(ctx.jvm_app_files, regexes=webview_debug_patterns, max_total=40)
+    webview_debug_hits = search_text_files(
+        ctx.jvm_app_files, regexes=_WEBVIEW_DEBUGGING_PATTERNS,
+        max_per_file=_WEBVIEW_DEBUGGING_MAX_PER_FILE, max_total=_WEBVIEW_DEBUGGING_MAX_TOTAL,
+    )
     if webview_debug_hits:
         ctx.add_finding(
-            rule_id="V6-WEBVIEW-DEBUGGING",
+            **_WEBVIEW_DEBUGGING_FINDING,
             category="V6",
-            title="Remote WebView debugging enabled",
             description="Developer code explicitly enables remote WebView debugging.",
-            severity="Medium",
-            confidence="High",
-            status="Enabled",
             recommendation="Disable WebView debugging in production builds and gate it behind strict build-time controls.",
             references=refs,
             evidences=webview_debug_hits,
