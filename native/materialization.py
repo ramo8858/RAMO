@@ -12,6 +12,7 @@ import stat
 import struct
 import zipfile
 import zlib
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -175,7 +176,7 @@ def _verify_central_directory_record(
     *,
     snapshot_size: int,
     identity: NativeArchiveIdentity,
-) -> None:
+) -> bool:
     fixed_end = identity.central_directory_offset + _CENTRAL_DIRECTORY_FILE_HEADER.size
     if fixed_end > snapshot_size:
         raise _failure(
@@ -269,6 +270,7 @@ def _verify_central_directory_record(
             "native-materialization-central-record-mismatch",
             "The retained Central Directory record no longer matches its identity.",
         )
+    return physical_name == identity.logical_path
 
 
 def _select_decoder_entry(
@@ -443,7 +445,7 @@ def _decode_to_destination(
     destination_fd: int,
     *,
     read_chunk_bytes: int,
-) -> None:
+) -> bool:
     snapshot_fd: int | None = None
     snapshot_handle: BinaryIO | None = None
     archive: zipfile.ZipFile | None = None
@@ -471,7 +473,7 @@ def _decode_to_destination(
                 "The authoritative APK snapshot descriptor could not be wrapped safely.",
             ) from None
 
-        _verify_central_directory_record(
+        exact_name = _verify_central_directory_record(
             snapshot_handle,
             snapshot_size=snapshot_stat.st_size,
             identity=entry.identity,
@@ -499,6 +501,7 @@ def _decode_to_destination(
             entry.identity,
             read_chunk_bytes=read_chunk_bytes,
         )
+        return exact_name and candidate.orig_filename == entry.logical_path
     except BaseException as error:
         primary_failure = error
         raise
@@ -563,8 +566,13 @@ def materialize_native_payload(
     *,
     max_uncompressed_bytes: int = NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES,
     read_chunk_bytes: int = NATIVE_MATERIALIZATION_READ_CHUNK_BYTES,
+    observe_exact_name: Callable[[bool], None] | None = None,
 ) -> Iterator[NativeMaterializedPayload]:
-    """Yield one physically bound payload through its same open descriptor."""
+    """Yield one physically bound payload through its same open descriptor.
+
+    The optional observer receives whether the verified ZIP name is exactly the
+    logical name, with no path normalization needed. It runs before yielding.
+    """
 
     _validate_limits(max_uncompressed_bytes, read_chunk_bytes)
     if entry.identity.uncompressed_size > max_uncompressed_bytes:
@@ -594,7 +602,7 @@ def materialize_native_payload(
                 "The private Native payload destination is not a regular file.",
             )
 
-        _decode_to_destination(
+        exact_name = _decode_to_destination(
             authoritative_apk,
             entry,
             destination_fd,
@@ -621,6 +629,8 @@ def materialize_native_payload(
                 "The private Native payload could not be finalized safely.",
             ) from None
 
+        if observe_exact_name is not None:
+            observe_exact_name(exact_name is True)
         yield NativeMaterializedPayload(
             logical_path=entry.logical_path,
             abi=entry.abi,

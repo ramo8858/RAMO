@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from ramo.native.models import (
+    ElfEndianness,
+    ElfHeader,
     FlutterAbiPackaging,
     FlutterPackagingMetadata,
     FlutterPackagingState,
@@ -16,6 +18,21 @@ FLUTTER_NATIVE_BASENAMES = frozenset((
     LIBFLUTTER_BASENAME,
     LIBAPP_BASENAME,
 ))
+_ANDROID_ELF_ABIS = {
+    "armeabi-v7a": (32, 40),
+    "arm64-v8a": (64, 183),
+    "x86": (32, 3),
+    "x86_64": (64, 62),
+}
+_ET_DYN = 3
+
+
+def _matches_android_shared_object(abi: str, header: ElfHeader) -> bool:
+    return (
+        header.e_type == _ET_DYN
+        and header.endianness is ElfEndianness.LITTLE
+        and _ANDROID_ELF_ABIS.get(abi) == (header.class_bits, header.e_machine)
+    )
 
 
 def _standard_flutter_location(logical_path: str) -> tuple[str, str] | None:

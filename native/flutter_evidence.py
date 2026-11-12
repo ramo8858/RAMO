@@ -10,8 +10,8 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from ramo.native.elf import PT_LOAD
+from ramo.native.flutter import _matches_android_shared_object
 from ramo.native.models import (
-    ElfEndianness,
     ElfParseResult,
     ElfParserPolicy,
     ElfParseStatus,
@@ -20,13 +20,6 @@ from ramo.native.models import (
 from ramo.native.reader import BoundedFileReader, ElfReaderError
 
 
-_ANDROID_ELF_ABIS = {
-    "armeabi-v7a": (32, 40),
-    "arm64-v8a": (64, 183),
-    "x86": (32, 3),
-    "x86_64": (64, 62),
-}
-_ET_DYN = 3
 _PF_R, _PF_W, _PF_X = 4, 2, 1
 _MARKERS = re.compile(
     r"(?P<https_url>\bhttps://[^\s<>\"'`]+)"
@@ -177,11 +170,7 @@ def inspect_flutter_binary(
     header = parsed.header
     if parsed.status is not ElfParseStatus.PARSED or header is None:
         return replace(unavailable, reason_codes=(parsed.reason_code,))
-    if (
-        header.e_type != _ET_DYN
-        or header.endianness is not ElfEndianness.LITTLE
-        or _ANDROID_ELF_ABIS.get(abi) != (header.class_bits, header.e_machine)
-    ):
+    if not _matches_android_shared_object(abi, header):
         return replace(unavailable, reason_codes=("flutter-elf-abi-or-type-unsupported",))
 
     loads = tuple(item for item in parsed.program_headers if item.p_type == PT_LOAD and item.p_filesz)

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ramo.native.flutter_evidence import FlutterEvidenceBatch
+    from ramo.native.flutter_identity import FlutterEngineIdentityBatch
 
 
 MIB = 1024 * 1024
@@ -528,3 +529,4 @@ class AuthoritativeNativeScanAnalysis:
     flutter_packaging: FlutterPackagingMetadata
     total_elf_bytes_read: int
     flutter_evidence: FlutterEvidenceBatch | None = field(default=None, repr=False)
+    flutter_engine_identity: FlutterEngineIdentityBatch | None = field(default=None, repr=False)

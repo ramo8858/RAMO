@@ -7,8 +7,15 @@ from pathlib import Path
 from ramo.native.elf import parse_elf, parse_elf_fd
 from ramo.native.flutter import (
     LIBAPP_BASENAME,
+    LIBFLUTTER_BASENAME,
     _standard_flutter_location,
     identify_flutter_packaging,
+)
+from ramo.native.flutter_identity import (
+    FlutterEngineIdentity,
+    FlutterEngineIdentityBatch,
+    FlutterEngineIdentityOptions,
+    match_flutter_engine,
 )
 from ramo.native.flutter_evidence import (
     FlutterBinaryEvidence,
@@ -162,6 +169,7 @@ def analyze_authoritative_native(
     policy: NativeIntegrationPolicy = DEFAULT_NATIVE_INTEGRATION_POLICY,
     elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
     flutter_evidence_policy: FlutterEvidencePolicy | None = None,
+    flutter_engine_options: FlutterEngineIdentityOptions | None = None,
 ) -> AuthoritativeNativeScanAnalysis:
     """Analyze an accepted inventory against the private preflight snapshot."""
 
@@ -173,21 +181,38 @@ def analyze_authoritative_native(
     flutter_binaries: list[FlutterBinaryEvidence] = []
     flutter_bytes_read = 0
     flutter_indicator_count = 0
+    engines: list[FlutterEngineIdentity] = []
+    engine_bytes_read = 0
     parser_invocations = 0
     total_elf_bytes_read = 0
     size_limit = min(NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES, elf_policy.max_file_size)
-    eligible_left = (
-        sum(entry.uncompressed_size <= size_limit for entry in entries)
-        if flutter_evidence_policy is not None else 0
+    flutter_enabled = flutter_evidence_policy is not None or flutter_engine_options is not None
+    locations = tuple(
+        _standard_flutter_location(entry.logical_path) if flutter_enabled else None for entry in entries
     )
-    for entry in entries:
-        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read
-        if flutter_evidence_policy is not None:
-            eligible_left -= entry.uncompressed_size <= size_limit
-            location = _standard_flutter_location(entry.logical_path)
-            flutter_abi = location[0] if location and location[1] == LIBAPP_BASENAME else None
-        else:
-            flutter_abi = None
+    eligible_left = sum(entry.uncompressed_size <= size_limit for entry in entries) if flutter_enabled else 0
+    apps_left = (
+        sum(
+            entry.uncompressed_size <= size_limit and location is not None and location[1] == LIBAPP_BASENAME
+            for entry, location in zip(entries, locations, strict=True)
+        )
+        if flutter_evidence_policy is not None and flutter_engine_options is not None else 0
+    )
+    for entry, location in zip(entries, locations, strict=True):
+        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read - engine_bytes_read
+        flutter_abi = None
+        engine_abi = None
+        if flutter_enabled:
+            eligible = entry.uncompressed_size <= size_limit
+            eligible_left -= eligible
+            if location is not None:
+                abi, basename = location
+                if basename == LIBAPP_BASENAME and flutter_evidence_policy is not None:
+                    flutter_abi = abi
+                    if flutter_engine_options is not None:
+                        apps_left -= eligible
+                elif basename == LIBFLUTTER_BASENAME and flutter_engine_options is not None:
+                    engine_abi = abi
         if entry.uncompressed_size > NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES:
             reason = "native-materialization-oversized"
         elif entry.uncompressed_size > elf_policy.max_file_size:
@@ -201,11 +226,16 @@ def analyze_authoritative_native(
 
         parse_result = None
         flutter_result = None
+        engine_result = None
         if reason is None:
             try:
-                with materialize_native_payload(authoritative_apk, entry, destination_directory) as payload:
+                exact_names: list[bool] = []
+                materialization_options = {"observe_exact_name": exact_names.append} if engine_abi is not None else {}
+                with materialize_native_payload(
+                    authoritative_apk, entry, destination_directory, **materialization_options,
+                ) as payload:
                     stamp = None
-                    if flutter_abi is not None:
+                    if flutter_abi is not None or engine_abi is not None:
                         try:
                             stamp = descriptor_stamp(payload.file_descriptor)
                         except OSError:
@@ -216,12 +246,10 @@ def analyze_authoritative_native(
                     if parse_result.bytes_read > remaining:
                         raise RuntimeError("Native ELF read accounting exceeded its integration policy.")
                     total_elf_bytes_read += parse_result.bytes_read
+                    # Optional Flutter reads use capacity left after every possible later Native parse.
+                    later_slots = min(eligible_left, policy.max_full_parse_results - parser_invocations)
+                    native_slack = remaining - parse_result.bytes_read - later_slots * elf_policy.max_total_read_bytes
                     if flutter_abi is not None and flutter_evidence_policy is not None:
-                        # Reserve worst-case reads for every later Native candidate
-                        # that could still use a parser slot. Flutter uses only slack.
-                        later_slots = min(eligible_left, policy.max_full_parse_results - parser_invocations)
-                        reserved_bytes = later_slots * elf_policy.max_total_read_bytes
-                        native_slack = remaining - parse_result.bytes_read - reserved_bytes
                         flutter_result = inspect_flutter_binary(
                             payload.file_descriptor,
                             entry.identity,
@@ -236,6 +264,25 @@ def analyze_authoritative_native(
                             indicator_limit=flutter_evidence_policy.max_batch_indicators - flutter_indicator_count,
                         )
                         flutter_bytes_read += flutter_result.bytes_read
+                    if engine_abi is not None and flutter_engine_options is not None:
+                        reserved_app_bytes = 0
+                        if flutter_evidence_policy is not None:
+                            reserved_app_bytes = min(
+                                min(apps_left, later_slots) * flutter_evidence_policy.max_file_bytes,
+                                flutter_evidence_policy.max_batch_bytes - flutter_bytes_read,
+                            )
+                        engine_result = match_flutter_engine(
+                            payload, entry.identity, engine_abi, parse_result,
+                            exact_zip_name=exact_names == [True],
+                            expected_stamp=stamp,
+                            elf_policy=elf_policy,
+                            options=flutter_engine_options,
+                            byte_limit=min(
+                                native_slack - reserved_app_bytes,
+                                flutter_engine_options.max_batch_bytes - engine_bytes_read,
+                            ),
+                        )
+                        engine_bytes_read += engine_result.bytes_read
             except NativeMaterializationError as exc:
                 # Exit can fail after a valid parser result. Keep its bytes charged.
                 reason = exc.reason_code
@@ -249,6 +296,14 @@ def analyze_authoritative_native(
             if flutter_result is not None:
                 flutter_binaries.append(flutter_result)
                 flutter_indicator_count += len(flutter_result.indicators)
+        if engine_abi is not None:
+            if reason is not None:
+                engine_result = FlutterEngineIdentity(
+                    entry.identity, engine_abi, "unknown", reason,
+                    bytes_read=engine_result.bytes_read if engine_result is not None else 0,
+                )
+            if engine_result is not None:
+                engines.append(engine_result)
 
         hardening = (
             evaluate_elf_hardening(parse_result)
@@ -264,5 +319,9 @@ def analyze_authoritative_native(
         flutter_evidence=(
             FlutterEvidenceBatch(tuple(flutter_binaries), inventory.complete, flutter_bytes_read)
             if flutter_evidence_policy is not None else None
+        ),
+        flutter_engine_identity=(
+            FlutterEngineIdentityBatch(tuple(engines), inventory.complete, engine_bytes_read)
+            if flutter_engine_options is not None else None
         ),
     )

@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-2: private Flutter review and verified engine identity
+
+- Start at `08d7be71789ed9ef0536e40b4bc7087a27359710` with a clean worktree and index. FL-1 independent Kali acceptance reported 1,404 discovery cases with one skip. Keep FL-2 internal and opt-in.
+- Classify exact accepted FL-1 spans by category. HTTPS is an informational observation. HTTP and credential markers are low-confidence review items. Group by category across ABIs and retain every accepted physical location without inferring that the strings or their owners are identical. An empty or unsupported result stays unknown. Partial and invalid evidence cannot imply complete coverage. No production rule IDs, findings, remediation or standards mappings are introduced.
+- Accept a bounded, strict, versioned local reference document. Require a complete SHA-256 match against the same authoritative materialization descriptor, exact canonical ZIP naming, compatible ELF/Android ABI and any reference Build ID. Treat reference provenance as an operator trust decision. Hash only inside existing Native read capacity after reserving later Native and FL-1 reads. Charge failed reads and discard a pending match if integrity or cleanup fails.
+- Reference format v1 is a UTF-8 JSON object with `format_version` and `records`. Each record contains `sha256`, `size_bytes`, `abi`, `engine_revision` and optional `build_id`. The parser rejects duplicates and unsupported fields or versions and sorts records by digest. The ceiling is 512 KiB and 1,024 records. There is no bundled reference catalog. Hashing uses at most 256 KiB per read, 64 MiB per engine and 128 MiB per batch, within remaining Native capacity. The full descriptor read rechecks CRC32, size and modification metadata. Match publication requires successful cleanup.
+- A synthetic 8 MiB engine match added a median 5.77 ms across seven paired Windows runs with the matcher disabled and enabled. This is a local measurement with a warmed snapshot, not a corpus or Kali performance result. FL-3 still needs a trusted catalog provenance and update policy, coverage-aware rule and reporting contracts, and contextual false-positive evaluation.
+- Windows 11 / Python 3.14.6: `compileall` and `git diff --check` passed. The focused suite passed 16 cases. Native, ELF, Flutter, APK and rule regressions ran 927 cases with 3 skips. Full discovery ran 1,420 cases with 35 skips. A materialization regression caught a proposed new payload field during development. The final implementation uses an opt-in boolean observation and retains the existing payload model. Independent Kali FL-2 verification is pending.
+
 ## FL-1: bounded Flutter static evidence
 
 - Start at `f3f238d86326551027259cf9ef249ba8b19c686a` with a clean worktree and index. Keep both evidence paths opt-in and internal. Production scanning, rules, Native engine analysis and report schemas retain their existing behavior.
