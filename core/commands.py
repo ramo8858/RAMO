@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Optional
@@ -46,6 +47,15 @@ _OUTPUT_READ_CHUNK_BYTES = 64 * 1024
 _OUTPUT_READS_PER_CYCLE = 16
 _PROCESS_POLL_SECONDS = 0.01
 _OUTPUT_SHUTDOWN_GRACE_SECONDS = 0.2
+
+
+@dataclass
+class PrivateCommandCapture:
+    """Opt-in bounded sink and replacement environment for an internal caller."""
+
+    sink: BinaryIO
+    environment: dict[str, str]
+    started: bool = False
 
 
 @dataclass
@@ -190,6 +200,7 @@ def run_command(
     cwd: Optional[Path] = None,
     resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
     runtime_containment: Optional[RuntimeContainmentBackend] = None,
+    private_capture: PrivateCommandCapture | None = None,
 ) -> ToolRun:
     out.c(COLOR_CYAN)
     out.line(f"[+] Running: {what}")
@@ -228,12 +239,18 @@ def run_command(
             ),
         )
 
-    with tempfile.NamedTemporaryFile(
-        mode="w+b",
-        delete=False,
-        dir=str(cwd) if cwd else None,
-    ) as handle:
-        temp_path = Path(handle.name)
+    temp_path = None
+    if private_capture is None:
+        with tempfile.NamedTemporaryFile(
+            mode="w+b",
+            delete=False,
+            dir=str(cwd) if cwd else None,
+        ) as handle:
+            temp_path = Path(handle.name)
+    else:
+        popen_kwargs = {
+            **popen_kwargs, "stdin": subprocess.DEVNULL, "env": private_capture.environment, "close_fds": True,
+        }
     try:
         try:
             proc = subprocess.Popen(
@@ -244,6 +261,8 @@ def run_command(
                 cwd=str(cwd) if cwd else None,
                 **popen_kwargs,
             )
+            if private_capture is not None:
+                private_capture.started = True
         except FileNotFoundError:
             duration = time.monotonic() - start
             return ToolRun(
@@ -257,6 +276,16 @@ def run_command(
 
         try:
             monitor = containment.attach(proc, workspace_root, resource_limits)
+        except (KeyboardInterrupt, SystemExit):
+            if private_capture is not None:
+                try:
+                    _cleanup_after_failed_attach(
+                        containment, proc, RuntimeFailure(RUNTIME_MONITOR_ERROR, "Tool startup was interrupted."),
+                    )
+                finally:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+            raise
         except RuntimeContainmentError as exc:
             failure, exit_code = _cleanup_after_failed_attach(
                 containment,
@@ -339,7 +368,10 @@ def run_command(
             direct_exit_at: Optional[float] = None
             written = 0
             eof = False
-            with temp_path.open("wb") as sink:
+            sink_context = (
+                nullcontext(private_capture.sink) if private_capture is not None else temp_path.open("wb")
+            )
+            with sink_context as sink:
                 while not capture_failed:
                     written, eof, read_any, read_failed = _drain_available_output(
                         proc.stdout.fileno(),
@@ -395,6 +427,10 @@ def run_command(
 
                     if not read_any:
                         time.sleep(_PROCESS_POLL_SECONDS)
+        except BaseException:
+            if private_capture is not None:
+                capture_failed = True
+            raise
         finally:
             try:
                 requires_group_termination = (
@@ -533,7 +569,8 @@ def run_command(
             output_tail=tail,
         )
     finally:
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass

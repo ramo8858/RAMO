@@ -17,6 +17,7 @@ WORKSPACE_ENTRY_LIMIT = "workspace-entry-limit"
 WORKSPACE_BYTE_LIMIT = "workspace-byte-limit"
 WORKSPACE_FILE_SIZE_LIMIT = "workspace-file-size-limit"
 WORKSPACE_SYMLINK = "workspace-symlink"
+WORKSPACE_HARD_LINK = "workspace-hard-link"
 WORKSPACE_SPECIAL_FILE = "workspace-special-file"
 WORKSPACE_AUDIT_ERROR = "workspace-audit-error"
 
@@ -27,6 +28,7 @@ RESOURCE_LIMIT_REASON_CODES = frozenset(
         WORKSPACE_BYTE_LIMIT,
         WORKSPACE_FILE_SIZE_LIMIT,
         WORKSPACE_SYMLINK,
+        WORKSPACE_HARD_LINK,
         WORKSPACE_SPECIAL_FILE,
         WORKSPACE_AUDIT_ERROR,
     }
@@ -98,12 +100,14 @@ def _open_directory(path: Path) -> Iterator[os.DirEntry[str]]:
 def audit_workspace(
     root: Path,
     limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
+    *,
+    reject_hard_links: bool = False,
 ) -> WorkspaceUsage:
     """Audit generated output iteratively without following symbolic links.
 
     The trusted workspace root is not counted. Every contained directory and
-    regular file is counted, hard links are conservatively double-counted, and
-    traversal stops on the first failure.
+    regular file is counted. Hard links are double-counted by default and
+    rejected in strict audits. Traversal stops on the first failure.
     """
 
     workspace_root = Path(root)
@@ -154,7 +158,8 @@ def audit_workspace(
                     )
 
                 try:
-                    entry_stat = entry.stat(follow_symlinks=False)
+                    # Windows DirEntry.stat may omit the link count.
+                    entry_stat = Path(entry.path).lstat() if reject_hard_links else entry.stat(follow_symlinks=False)
                 except OSError as exc:
                     raise _audit_failure(
                         WORKSPACE_AUDIT_ERROR,
@@ -175,6 +180,8 @@ def audit_workspace(
                         WORKSPACE_SPECIAL_FILE,
                         "Generated workspace output contains an unsupported filesystem object.",
                     )
+                if reject_hard_links and entry_stat.st_nlink != 1:
+                    raise _audit_failure(WORKSPACE_HARD_LINK, "Generated workspace output contains a hard link.")
 
                 file_size = entry_stat.st_size
                 if file_size < 0:
