@@ -2,6 +2,31 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## DEX-3B: private Java evidence handoff
+
+- Baseline `19c664f35c0df63f4e52e8b7c512fc2372fd5bed`; start with a clean worktree and index. Keep the DEX-2C selection predicate as the single source of the optional accepted-file ledger. Bind each file and its directory chain to the verified DEX identity and the originally inspected raw bytes.
+- The private `_evaluate_dex_jadx_with_evidence(snapshot, consumer, trusted_offline_environment=True, ...)` returns the evaluation summary and a separate transaction result. The synchronous consumer receives `(physical DEX ordinal, file number)` and unmodified bytes in deterministic relative-path order. It must consume every item and return a nonnegative 31-bit integer per DEX. The ledger shares the authoritative DEX record and digest, and each entry keeps its exact original target, relative output path, raw size, raw digest and filesystem identity. It never joins the public result.
+- The reader requires POSIX descriptor-relative `open` and `stat`, no-follow directory and file opens, and nonblocking file opens. It verifies the rooted directory chain, file device/inode, type, ownership, mode, single-link count, size, modification metadata and SHA-256 before delivery. It checks names after the read and rechecks accepted metadata after the callback. A callback exit closes the iterator. Any trust, budget, consumer or cleanup failure discards all pending consumer values. Values commit only after the probe, per-DEX workspaces and DEX-1 materialization context close successfully.
+- Charge the second read separately from inspection. Its ceilings are 4 MiB per file, 128 MiB per DEX, 256 MiB and 16,000 files per batch, subject to the existing lower batch options and deadline. Read one file at a time. Raw fingerprints used by `same_tree` retain their values and are excluded from dataclass serialization. The evaluator emits no source, physical path or callback exception text.
+- Treat Java and its output tree as untrusted. The callback is cooperative in-process code. It can retain bytes or cause side effects if it violates its contract, and a deadline check cannot interrupt blocked callback code. Acceptance establishes the DEX-2C lexical attribution for the observed tree. App ownership, semantic equivalence and complete class or method coverage remain unverified. Production rule dispatch and an enforced filesystem, network and subprocess sandbox are outside DEX-3B.
+- Windows 11 / Python 3.14.6: `compileall` exit 0; focused DEX-3B 21 cases with 3 skips; DEX-1, DEX-2, runtime containment, resource and workspace regressions 177 cases with 21 skips; full discovery 1,369 cases with 35 skips. All test commands exited 0. The focused skips cover the native no-follow race, POSIX FIFO and Windows symbolic-link privilege. The hard-link replacement case ran. `git diff --check` exited 0. Independent Kali validation is pending.
+- Independent Kali validation from `/media/sf_RAMO-Work/ramo`, with `PYTHONPATH=/media/sf_RAMO-Work` exported. Use the synthetic suite to exercise the native descriptor reader and retain the existing offline-evaluation conditions. The Windows tests use a descriptor model and do not establish the native POSIX behavior.
+
+  ```bash
+  python3 -m compileall -q .
+  python3 -B -m unittest -v ramo.tests.test_dex_java_evidence
+  python3 -B -m unittest ramo.tests.test_dex_1 ramo.tests.test_dex_2 ramo.tests.test_runtime_containment ramo.tests.test_resource_limits ramo.tests.test_workspace
+  python3 -B -m unittest discover -s tests
+  git diff --check
+  ```
+
+### DEX-3B1: fail-closed multi-DEX rollback
+
+- Reproduced against uncommitted DEX-3B before changing the evaluator. DEX 1 delivered accepted Java. Both a simulated crash and an execution failure on DEX 2 had `coverage=unavailable`. The regression exited 1 with two failing subtests because both incorrectly returned `committed` with `((0, 7),)`.
+- A DEX advances the private transaction only if it stages a value for its physical ordinal after accepted evidence is consumed and its workspace exits successfully and is confirmed absent, or if the verified class inventory explicitly has no definitions. A valid archive with no canonical DEX and no rejected DEX inventory returns `no-evidence`; a rejected batch fails. Other outcomes roll back all pending values, stop later submissions and retain the sanitized reason for the failure. A class-bearing DEX with no usable Java fails even on exit 0. Exit 3 can stage a value if DEX-2C accepts Java and the handoff and cleanup succeed.
+- The transaction publishes its values after the DEX-1 materialization context closes. The public evaluator without a consumer keeps its existing outcome and coverage policy. No change to the evidence limits, attribution, privacy boundary or production pipeline.
+- Windows verification after the fix: `compileall` exit 0; DEX-3B focused 27 cases with 3 skips, exit 0; DEX-1, DEX-2, runtime containment, resource and workspace 177 cases with 21 skips, exit 0. Coverage includes inventory I/O, invalid DEX SHA-1, empty and incomplete Java, workspace and resource rejection, consumer and cleanup failures, verified classless DEX, and commit after cleanup with accepted exit-3 Java. The first full run exited 1 on a Windows sharing violation during temporary-directory cleanup in `test_diagnostic_tail_is_byte_bounded`. The isolated test and the full rerun passed with exit 0; full discovery ran 1,375 cases with 35 skips. `git diff --check` exited 0. Use the DEX-3B Kali commands above for independent validation.
+
 ## Accepted plan: DEX-2 bounded DEX-only JADX evaluation
 
 ### DEX-2C partial Java recovery

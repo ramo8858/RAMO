@@ -8,11 +8,12 @@ import os
 import re
 import stat
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass
 from pathlib import Path
 
 from ramo.core.dex_class_inventory import JadxAssessmentError, PathClaims, is_portable_path, normalized_path
 from ramo.core.ingestion import _meaningful_identity_matches, _modification_metadata_matches, _snapshot_open_flags
+from ramo.core.java_evidence import _AcceptedFile, _AcceptedLedger
 from ramo.core.resource_limits import MIB, _is_link_like
 
 
@@ -76,7 +77,19 @@ class JavaOutput:
     accepted_java_bytes: int
     excluded_java_files: int
     unaccepted_expected_paths: int
-    _fingerprint: bytes = field(repr=False)
+    _raw_fingerprint: InitVar[bytes]
+
+    def __post_init__(self, _raw_fingerprint: bytes) -> None:
+        # Keep raw repeatability evidence outside the serialized dataclass fields.
+        object.__setattr__(self, "_fingerprint", _raw_fingerprint)
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not type(self):
+            return NotImplemented
+        return self.__dict__ == other.__dict__
+
+    def __hash__(self) -> int:
+        return hash(tuple(self.__dict__.values()))
 
     def same_tree(self, other: JavaOutput) -> bool:
         """Compare observed paths and bytes across controlled executions."""
@@ -92,6 +105,7 @@ class _JavaFile:
     warning: bool
     error: bool
     digest: bytes
+    metadata: os.stat_result
 
     @property
     def mismatched(self) -> bool:
@@ -220,6 +234,7 @@ def _read_output(path: Path, expected: os.stat_result) -> bytes:
 
 def inspect_java_output(
     sources: Path, targets: tuple[tuple[str, ...], ...], budget: JavaBudget, *, max_bytes: int,
+    ledger: _AcceptedLedger | None = None,
 ) -> JavaOutput:
     """Inspect after the process-group check and whole-workspace safety audit."""
     observed: list[_JavaFile] = []
@@ -232,6 +247,8 @@ def inspect_java_output(
         metadata = directory.lstat()
         if _is_link_like(metadata) or not stat.S_ISDIR(metadata.st_mode):
             raise JadxAssessmentError("java-output-directory-invalid")
+        if ledger is not None and parent:
+            ledger.directories[parent] = metadata
         with os.scandir(directory) as entries:
             has_entries = False
             for entry in entries:
@@ -259,12 +276,12 @@ def inspect_java_output(
                     declarations.add(declared)
                 size += len(data)
                 observed.append(_JavaFile(
-                    parts, declared, len(data), is_incomplete, warn, error, hashlib.sha256(data).digest(),
+                    parts, declared, len(data), is_incomplete, warn, error, hashlib.sha256(data).digest(), info,
                 ))
             if parent and not has_entries:
                 raise JadxAssessmentError("java-output-unexpected-directory")
 
-    return _assess_files(observed, set(targets), paths, declarations, size)
+    return _assess_files(observed, set(targets), paths, declarations, size, ledger)
 
 
 def _quarantine(
@@ -297,6 +314,7 @@ def _quarantine(
 def _assess_files(
     files: list[_JavaFile], expected: set[tuple[str, ...]],
     paths: PathClaims, declarations: PathClaims, size: int,
+    ledger: _AcceptedLedger | None,
 ) -> JavaOutput:
     quarantine = _quarantine(files, paths.alias_prefixes() | declarations.alias_prefixes())
     source_counts = Counter(normalized_path(parts) for parts in expected)
@@ -314,6 +332,11 @@ def _assess_files(
         if index not in quarantine and not (file.warning or file.error):
             accepted += 1
             accepted_bytes += file.size
+            if ledger is not None:
+                ledger.files.append(_AcceptedFile(file.parts, file.declared, file.metadata, file.digest))
+
+    if ledger is not None:
+        ledger.files.sort(key=lambda entry: entry.parts)
 
     observed_paths = {file.parts for file in files}
     digest = hashlib.sha256()
@@ -331,5 +354,5 @@ def _assess_files(
         quarantined_java_files=len(quarantine), source_ambiguous_java_files=source_ambiguous,
         accepted_java_files=accepted, accepted_java_bytes=accepted_bytes,
         excluded_java_files=len(files) - accepted, unaccepted_expected_paths=len(expected) - accepted,
-        _fingerprint=digest.digest(),
+        _raw_fingerprint=digest.digest(),
     )

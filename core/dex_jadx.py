@@ -13,7 +13,7 @@ import time
 import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import BinaryIO, Iterator, Literal
+from typing import BinaryIO, Iterator, Literal, NamedTuple
 
 from ramo.core.commands import PrivateCommandCapture, run_command
 from ramo.core.dex_class_inventory import (
@@ -31,6 +31,13 @@ from ramo.core.ingestion import (
     _snapshot_open_flags,
 )
 from ramo.core.jadx_output import JavaBudget, JavaOutput, inspect_java_output
+from ramo.core.java_evidence import (
+    _AcceptedLedger,
+    _EvidenceConsumer,
+    _EvidenceError,
+    _consume_evidence,
+    _supports_evidence_reading,
+)
 from ramo.core.resource_limits import (
     MIB,
     RESOURCE_LIMIT_REASON_CODES,
@@ -73,6 +80,7 @@ _WORKSPACE_INVALID = {WORKSPACE_SYMLINK, WORKSPACE_HARD_LINK, WORKSPACE_SPECIAL_
 _BUDGET_REASONS = (RESOURCE_LIMIT_REASON_CODES - _WORKSPACE_INVALID) | (
     RUNTIME_REASON_CODES - _FATAL_MONITOR_REASONS
 )
+_NO_CLASS_DEFINITIONS = "dex-no-class-definitions"
 
 
 @dataclass(frozen=True)
@@ -167,6 +175,34 @@ class _DexSubmission:
     sha256: bytes
 
 
+class _HandoffResult(NamedTuple):
+    status: Literal["committed", "no-evidence", "failed"]
+    reason: str
+    values: tuple[tuple[int, int], ...] = ()
+
+
+class _HandoffTransaction:
+    def __init__(self, consumer: _EvidenceConsumer, limits: JadxLimits) -> None:
+        self.consumer = consumer
+        self.budget = JavaBudget(limits.max_java_files, limits.max_java_bytes)
+        self.pending: list[tuple[int, int]] = []
+        self.failure: str | None = None
+
+    def reject(self, reason: str) -> None:
+        self.pending.clear()
+        self.failure = reason
+
+    def last_staged_for(self, ordinal: int) -> bool:
+        return bool(self.pending and self.pending[-1][0] == ordinal)
+
+    def result(self) -> _HandoffResult:
+        if self.failure is not None:
+            return _HandoffResult("failed", self.failure)
+        if not self.pending:
+            return _HandoffResult("no-evidence", "java-evidence-unavailable")
+        return _HandoffResult("committed", "ok", tuple(self.pending))
+
+
 def _resolve_jadx(executable: Path | None) -> Path | None:
     if executable is not None and not executable.is_absolute():
         return None
@@ -246,7 +282,8 @@ def _require_names(directory: Path, expected: set[str]) -> None:
 def _check_workspace(
     workspace: ScanWorkspace, originals: dict[Path, os.stat_result], limits: ResourceLimits,
     *, has_input: bool,
-) -> None:
+) -> dict[Path, os.stat_result]:
+    verified = {}
     for directory, original in originals.items():
         current = directory.lstat()
         if (
@@ -255,6 +292,7 @@ def _check_workspace(
             or current.st_uid != original.st_uid or stat.S_IMODE(current.st_mode) != stat.S_IMODE(original.st_mode)
         ):
             raise JadxAssessmentError("workspace-directory-replaced")
+        verified[directory] = current
     audit_workspace(workspace.root, limits, reject_hard_links=True)
     _require_names(workspace.root, {workspace.input_dir.name, workspace.jadx_dir.name, workspace.apktool_dir.name, "tool"})
     _require_names(workspace.input_dir, {"payload.dex"} if has_input else set())
@@ -262,6 +300,7 @@ def _check_workspace(
     _require_names(workspace.jadx_dir, {"sources", "resources"} if has_input else set())
     if has_input:
         _require_names(workspace.jadx_dir / "resources", set())
+    return verified
 
 
 def _resource_limits(limits: JadxLimits, *, input_size: int, remaining_java_bytes: int) -> ResourceLimits:
@@ -274,7 +313,17 @@ def _resource_limits(limits: JadxLimits, *, input_size: int, remaining_java_byte
     )
 
 
-def _probe(executable: Path, limits: JadxLimits) -> tuple[str | None, str]:
+def _workspace_removed(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _probe(executable: Path, limits: JadxLimits, *, verify_cleanup: bool = False) -> tuple[str | None, str]:
     resource_limits = _resource_limits(limits, input_size=0, remaining_java_bytes=0)
     with temporary_scan_workspace() as workspace:
         originals = _workspace_dirs(workspace, sources=False)
@@ -283,6 +332,8 @@ def _probe(executable: Path, limits: JadxLimits) -> tuple[str | None, str]:
         if run.status != "success":
             return None, _run_reason(run)
         _check_workspace(workspace, originals, resource_limits, has_input=False)
+    if verify_cleanup and not _workspace_removed(workspace.root):
+        return None, "java-evidence-cleanup-failed"
     lines = [line for line in log.splitlines() if _VERSION_LINE.fullmatch(line.strip())]
     if len(lines) != 1:
         return None, "jadx-version-unavailable"
@@ -402,6 +453,7 @@ def _one_dex(
     executable: Path, entry: DexOutcome, submission: _DexSubmission,
     aliases: DestinationAliases,
     deadline: float, limits: JadxLimits, budget: JavaBudget,
+    handoff: _HandoffTransaction | None = None,
 ) -> JadxDexRun:
     evidence = {}
     repair_names = aliases.total > 0
@@ -409,6 +461,8 @@ def _one_dex(
         limits, input_size=entry.identity.uncompressed_size, remaining_java_bytes=budget.remaining_bytes,
     )
     workspace = None
+    consumer_value = None
+    body_completed = cleanup_failed = cleanup_complete = False
     try:
         with temporary_scan_workspace() as workspace:
             originals = _workspace_dirs(workspace, sources=True)
@@ -444,12 +498,22 @@ def _one_dex(
                 coverage = "rejected" if run.status == "resource-limit" else "unavailable"
                 outcome = _outcome(entry, status, reason, coverage=coverage, **evidence)
             else:
-                _check_workspace(workspace, originals, resource_limits, has_input=True)
+                verified = _check_workspace(workspace, originals, resource_limits, has_input=True)
                 _check_input(staged, metadata, submission.sha256)
+                ledger = _AcceptedLedger(entry.identity, submission.sha256) if handoff is not None else None
                 output = inspect_java_output(
-                    sources, submission.targets, budget, max_bytes=_MAX_JAVA_BYTES_PER_DEX,
+                    sources, submission.targets, budget, max_bytes=_MAX_JAVA_BYTES_PER_DEX, ledger=ledger,
                 )
                 outcome = _assess_exit(entry, output, reason, evidence)
+                if handoff is not None and ledger is not None and output.accepted_java_files:
+                    roots = tuple((path.name, verified[path]) for path in (workspace.root, workspace.jadx_dir, sources))
+                    consumer_value = _consume_evidence(
+                        ledger, workspace.root, roots, handoff.consumer, handoff.budget,
+                        max_bytes=_MAX_JAVA_BYTES_PER_DEX, deadline=deadline,
+                    )
+            body_completed = True
+    except _EvidenceError as error:
+        outcome = _outcome(entry, "evidence-handoff-failed", str(error), coverage="rejected", **evidence)
     except ResourceLimitError as error:
         reason = error.result.reason_code
         status = "budget-exceeded" if reason in _BUDGET_REASONS else "output-rejected"
@@ -462,8 +526,18 @@ def _one_dex(
             status = "budget-exceeded" if reason in {"java-output-budget", "identity-budget"} else "output-rejected"
             outcome = _outcome(entry, status, reason, coverage="rejected", **evidence)
     except (OSError, RuntimeError):
+        cleanup_failed = body_completed
         outcome = _outcome(entry, "io-failed", "jadx-private-io-failed", coverage="rejected", **evidence)
-    removed = not os.path.lexists(workspace.root) if workspace is not None else None
+    else:
+        cleanup_complete = True
+    removed = _workspace_removed(workspace.root) if workspace is not None else None
+    if handoff is not None:
+        if cleanup_failed or removed is False:
+            outcome = _outcome(
+                entry, "evidence-handoff-failed", "java-evidence-cleanup-failed", coverage="rejected", **evidence,
+            )
+        elif cleanup_complete and removed is True and consumer_value is not None:
+            handoff.pending.append((entry.identity.ordinal, consumer_value))
     return replace(outcome, workspace_path_removed=removed)
 
 
@@ -512,7 +586,7 @@ def _prepare_submissions(batch: DexBatch) -> dict[int, _DexSubmission | str]:
             with io.FileIO(entry.file_descriptor, "r", closefd=False) as handle:
                 targets = read_class_targets(handle, budget)
                 if not targets:
-                    inventories[entry.identity.ordinal] = "dex-no-class-definitions"
+                    inventories[entry.identity.ordinal] = _NO_CLASS_DEFINITIONS
                     continue
                 digest = hashlib.sha256()
                 for chunk in _payload_chunks(
@@ -529,12 +603,15 @@ def _prepare_submissions(batch: DexBatch) -> dict[int, _DexSubmission | str]:
 
 def _evaluate(
     batch: DexBatch, executable: Path | None, limits: JadxLimits,
+    handoff: _HandoffTransaction | None = None,
 ) -> DexJadxResult:
     reasons = batch.reason_codes
     expected = batch.canonical_count
     verified = sum(entry.status == "materialized" for entry in batch.entries)
     if not batch.entries:
         status = "dex-batch-rejected" if expected or batch.alias_count else "no-canonical-dex"
+        if handoff is not None and status == "dex-batch-rejected":
+            handoff.reject(reasons[0] if reasons else status)
         return DexJadxResult(status, reasons, expected)
     inventories = _prepare_submissions(batch)
     submissions = [submission for submission in inventories.values() if isinstance(submission, _DexSubmission)]
@@ -554,7 +631,7 @@ def _evaluate(
             if executable is None:
                 block_reason = "jadx-unavailable"
             else:
-                version, reason = _probe(executable, limits)
+                version, reason = _probe(executable, limits, verify_cleanup=handoff is not None)
                 block_reason = None if reason == "ok" else reason
         except ResourceLimitError as error:
             block_reason = error.result.reason_code
@@ -563,6 +640,8 @@ def _evaluate(
         except (OSError, RuntimeError):
             block_reason = "jadx-private-io-failed"
 
+    if handoff is not None and block_reason is not None:
+        handoff.reject(block_reason)
     runs = []
     budget = JavaBudget(limits.max_java_files, limits.max_java_bytes)
     for entry in batch.entries:
@@ -582,9 +661,15 @@ def _evaluate(
             if deadline - time.monotonic() < 1:
                 run = _outcome(entry, "not-invoked", "jadx-batch-timeout")
             else:
-                run = _one_dex(executable, entry, submission, aliases, deadline, limits, budget)
+                run = _one_dex(executable, entry, submission, aliases, deadline, limits, budget, handoff)
                 if run.reason in _FATAL_MONITOR_REASONS:
                     block_reason = run.reason
+        if handoff is not None and handoff.failure is None:
+            verified_empty = entry.status == "materialized" and submission == _NO_CLASS_DEFINITIONS
+            # A staged value proves that this DEX delivered accepted Java and cleaned up.
+            if not verified_empty and not handoff.last_staged_for(entry.identity.ordinal):
+                handoff.reject(run.reason)
+                block_reason = run.reason
         runs.append(replace(run, source_aliases=aliases))
     if block_reason is not None:
         reasons = (*reasons, block_reason)
@@ -603,8 +688,37 @@ def evaluate_dex_jadx(
     """
     if trusted_offline_environment is not True:
         return DexJadxResult("not-invoked", ("trusted-evaluation-environment-required",))
+    return _evaluate_snapshot(authoritative_apk, executable, limits)
+
+
+def _evaluate_snapshot(
+    authoritative_apk: Path, executable: Path | None, limits: JadxLimits,
+    handoff: _HandoffTransaction | None = None,
+) -> DexJadxResult:
     try:
         with materialize_apk_dex(authoritative_apk) as batch:
-            return _evaluate(batch, executable, limits)
+            return _evaluate(batch, executable, limits, handoff)
     except DexError as error:
+        if handoff is not None:
+            handoff.reject(error.reason_code)
         return DexJadxResult("dex-batch-rejected", (error.reason_code,))
+
+
+def _evaluate_dex_jadx_with_evidence(
+    authoritative_apk: Path, consumer: _EvidenceConsumer, *, trusted_offline_environment: bool = False,
+    executable: Path | None = None, limits: JadxLimits = JadxLimits(),
+) -> tuple[DexJadxResult, _HandoffResult]:
+    """Run a trusted synthetic consumer; commit its bounded values only after cleanup.
+
+    The consumer must exhaust the iterator and return a nonnegative 31-bit int.
+    It must not retain source bytes or publish side effects during the callback.
+    """
+    if trusted_offline_environment is not True:
+        reason = "trusted-evaluation-environment-required"
+        return DexJadxResult("not-invoked", (reason,)), _HandoffResult("failed", reason)
+    if not _supports_evidence_reading():
+        reason = "java-evidence-platform-unsupported"
+        return DexJadxResult("not-invoked", (reason,)), _HandoffResult("failed", reason)
+    handoff = _HandoffTransaction(consumer, limits)
+    result = _evaluate_snapshot(authoritative_apk, executable, limits, handoff)
+    return result, handoff.result()

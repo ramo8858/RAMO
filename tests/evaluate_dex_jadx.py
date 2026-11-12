@@ -17,8 +17,6 @@ def _summary(result: DexJadxResult) -> dict:
     runs = []
     for run in result.runs:
         summary = asdict(run)
-        if summary["output"] is not None:
-            del summary["output"]["_fingerprint"]
         summary["peak_group_memory_bytes"] = None
         runs.append(summary)
     return {
