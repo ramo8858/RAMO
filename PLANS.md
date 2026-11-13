@@ -2,6 +2,16 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-5: real Dart AOT validation gate
+
+- Start at `50ad61f931c2e4d4f8a96ad2f8776b9dc8f315b8` with a clean worktree and index. FL-4 independent Kali discovery ran 1,448 cases with one skip.
+- Check provisioned SDKs and designated fixture locations without opening private APK collections. Keep artifact and build-ledger data in Kali-only storage.
+- Add a private evaluation runner for an explicitly authorized APK and ABI. Reuse snapshot capture, preflight, authoritative materialization and the FL-4 probe. Record bounded evidence after cleanup and compare it with separately captured build-side ELF data. An evaluation result does not promote a compatibility profile.
+- Document pinned release fixture creation, build-side ELF comparison, negative controls and the per-ABI gate. Proceed to FL-5B only after reproducible real-artifact agreement. Keep scanner, rules, report contracts and existing analysis budgets intact.
+- Real-artifact verification is BLOCKED. No authorized fixture with independent build records was identified. Flutter and Dart were absent from the configured Windows tool paths. Kali's host-only SSH endpoint refused the connection and the guest was no longer running at the final host check. The ELF64 Android profile remains `CANDIDATE_UNVERIFIED`; FL-5B remains gated.
+- The private evaluator records exact-ABI hashes, allowed snapshot symbol names, file-backed offsets and symbolic probe results after cleanup. It retains the existing Native aggregate byte ceiling for probe and additional ELF work. APK hashing separately uses the existing APK size limit. The runbook gives the pinned build steps and independent `readelf` and fixed-header comparison procedure. It includes a different-release or debug control and an obfuscated release control.
+- Windows validation passed `compileall`, 19 focused FL-4/FL-5 cases, 833 Native/ELF/Flutter/APK/scanner/registry cases with 3 skips, full discovery of 1,456 cases with 35 skips, and `git diff --check`. These synthetic results establish the evaluation workflow. Real release compatibility, authentic stripping and obfuscation behavior, and FL-5B image checks remain unverified on Kali.
+
 ## FL-4: private Dart AOT structural compatibility
 
 - Start at `fcd1bfaeb7e396388730236df9cabd96236db004` with a clean worktree and index. FL-3 independent Kali discovery ran 1,437 cases with one skip.
