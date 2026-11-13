@@ -11,14 +11,17 @@ from typing import Any, TYPE_CHECKING
 from ramo.core.path_privacy import PathPrivacy
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.models import SourceResult, SourceState
+from ramo.native.flutter import _ANDROID_ELF_ABIS, _standard_flutter_location
 from ramo.native.models import (
     NATIVE_INTEGRATION_REASON_CODES,
     AuthoritativeNativeScanAnalysis,
     ElfParseStatus,
     NativeArchiveInventory,
 )
+from ramo.reporting.flutter_report import build_flutter_report, flutter_report_lines
 
 if TYPE_CHECKING:
+    from ramo.core.ingestion import FlutterAssetInventory
     from ramo.output import Output
 
 
@@ -31,6 +34,7 @@ MAX_NAME_CHARS = 160
 MAX_BUILD_ID_CHARS = 256
 _OMITTED_TEXT = "[omitted: report length limit]"
 _ABSOLUTE_PATH_PREFIX = re.compile(r"^(?:[/\\]|[A-Za-z]:[/\\])")
+_HTTP_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _WORKSPACE_DESCENDANT = re.compile(r"\bworkspace-artifact[/\\][^\s<>\"']+")
 _SKIP_REASONS = NATIVE_INTEGRATION_REASON_CODES | {
     "elf-file-size-limit", "native-materialization-oversized",
@@ -53,13 +57,16 @@ def build_native_report(
     *,
     path_privacy: PathPrivacy | None = None,
     sensitive_redactor: SensitiveRedactor | None = None,
+    flutter_assets: FlutterAssetInventory | None = None,
 ) -> NativeReport:
     """Project explicit public fields without copying the analyzer's raw state."""
     privacy = path_privacy or PathPrivacy()
     redactor = sensitive_redactor or SensitiveRedactor()
     text_omitted = 0
 
-    def public_text(value: str, limit: int = MAX_NAME_CHARS, *, archive_path: bool = False) -> str:
+    def public_text(
+        value: str, limit: int = MAX_NAME_CHARS, *, archive_path: bool = False, withhold_urls: bool = False,
+    ) -> str:
         nonlocal text_omitted
         if len(value) <= limit:
             if _ABSOLUTE_PATH_PREFIX.match(value):
@@ -67,6 +74,8 @@ def build_native_report(
             else:
                 safe = privacy.sanitize_text(value, external=not archive_path)
             safe = redactor.redact_text(_WORKSPACE_DESCENDANT.sub("workspace-artifact", safe))
+            if withhold_urls:
+                safe = _HTTP_URL.sub("[url withheld]", safe)
             if len(safe) <= limit:
                 return "".join(
                     "\ufffd" if unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"} else char
@@ -75,8 +84,8 @@ def build_native_report(
         text_omitted += 1
         return _OMITTED_TEXT
 
-    def names(values: tuple[str, ...]) -> dict:
-        shown = [public_text(value) for value in values[:MAX_NAMES]]
+    def names(values: tuple[str, ...], *, withhold_urls: bool) -> dict:
+        shown = [public_text(value, withhold_urls=withhold_urls) for value in values[:MAX_NAMES]]
         return {"total": len(values), "omitted": len(values) - len(shown), "names": shown}
 
     available = inventory is not None and analysis is not None
@@ -113,6 +122,10 @@ def build_native_report(
         hardening += binary.hardening is not None
 
     libraries = []
+    flutter_projection = (
+        build_flutter_report(flutter_assets, analysis, budget_reasons)
+        if flutter_assets is not None and analysis is not None else None
+    )
     # Keep attempted parses and materialization failures visible ahead of budget skips.
     selected = nsmallest(MAX_LIBRARIES, binaries, key=lambda binary: (
         binary.parse_result is None,
@@ -120,6 +133,9 @@ def build_native_report(
         binary.entry.identity.physical_index,
     ))
     for binary in selected:
+        flutter_location = _standard_flutter_location(binary.entry.logical_path) if flutter_projection is not None else None
+        withhold_location = flutter_location is not None and flutter_location[0] not in _ANDROID_ELF_ABIS
+        withhold_urls = flutter_location is not None
         result = binary.parse_result
         if result is not None:
             status = result.status.value
@@ -141,8 +157,8 @@ def build_native_report(
                     "reason": public_text(observation.reason_code),
                 }
         libraries.append({
-            "logical_path": public_text(binary.entry.logical_path, MAX_PATH_CHARS, archive_path=True),
-            "abi": public_text(binary.entry.abi),
+            "logical_path": "[path withheld]" if withhold_location else public_text(binary.entry.logical_path, MAX_PATH_CHARS, archive_path=True),
+            "abi": "unsupported" if withhold_location else public_text(binary.entry.abi),
             "size_bytes": binary.entry.uncompressed_size,
             "status": status,
             "parse_reason": public_text(result.reason_code) if result is not None else None,
@@ -154,13 +170,13 @@ def build_native_report(
                 "endianness": header.endianness.value,
             } if header is not None else None,
             "dynamic": {
-                "soname": public_text(dynamic.soname) if dynamic.soname is not None else None,
-                "needed": names(dynamic.needed_libraries),
+                "soname": public_text(dynamic.soname, withhold_urls=withhold_urls) if dynamic.soname is not None else None,
+                "needed": names(dynamic.needed_libraries, withhold_urls=withhold_urls),
                 "symbols": {
                     "status": dynamic.symbol_metadata.status.value,
                     "reason": public_text(dynamic.symbol_metadata.reason_code),
-                    "imports": names(dynamic.symbol_metadata.imports),
-                    "exports": names(dynamic.symbol_metadata.exports),
+                    "imports": names(dynamic.symbol_metadata.imports, withhold_urls=withhold_urls),
+                    "exports": names(dynamic.symbol_metadata.exports, withhold_urls=withhold_urls),
                 },
             } if dynamic is not None else None,
             "build_id": {
@@ -179,11 +195,14 @@ def build_native_report(
         "abi_total": len(flutter.abis),
         "abis_omitted": len(flutter.abis) - len(abi_rows),
         "abis": [
-            {"abi": public_text(row.abi), "has_libflutter": row.has_libflutter, "has_libapp": row.has_libapp}
+            {
+                "abi": "unsupported" if flutter_projection is not None and row.abi not in _ANDROID_ELF_ABIS else public_text(row.abi),
+                "has_libflutter": row.has_libflutter, "has_libapp": row.has_libapp,
+            }
             for row in abi_rows
         ],
     } if flutter is not None else None
-    return {
+    report = {
         "schema_version": 1,
         "coverage": {
             "state": state,
@@ -207,6 +226,9 @@ def build_native_report(
             "text_values_omitted": text_omitted,
         },
     }
+    if flutter_projection is not None:
+        report["flutter_analysis"] = flutter_projection
+    return report
 
 
 def _summary_lines(report: NativeReport) -> list[str]:
@@ -291,6 +313,11 @@ def emit_native_report(out: Output, report: NativeReport) -> None:
             out.line(_library_title(library))
             for line in _library_lines(library):
                 out.line(f"  {line}")
+    if "flutter_analysis" in report:
+        out.line("")
+        out.line("==>> Flutter static analysis")
+        for line in flutter_report_lines(report["flutter_analysis"]):
+            out.line(line)
 
 
 def render_native_report_html(report: NativeReport) -> str:
@@ -303,8 +330,12 @@ def render_native_report_html(report: NativeReport) -> str:
         "<p>Hardening states describe observed mitigations. Coverage describes processing only.</p>"
         if rows else ""
     )
+    flutter = ""
+    if "flutter_analysis" in report:
+        lines = "".join(f"<li>{escape(line)}</li>" for line in flutter_report_lines(report["flutter_analysis"]))
+        flutter = f"<div id='flutter-analysis'><h3>Flutter static analysis</h3><ul>{lines}</ul></div>"
     return (
         "<section class='section' id='native-analysis'>"
         "<div class='section-head'><h2>Native ELF and Flutter packaging</h2></div>"
-        f"{summary}{note}{''.join(rows)}</section>"
+        f"{summary}{note}{''.join(rows)}{flutter}</section>"
     )

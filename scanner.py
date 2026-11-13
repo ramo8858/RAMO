@@ -27,10 +27,13 @@ from ramo.core.ingestion import (
     DEFAULT_APK_PREFLIGHT_LIMITS,
     ApkPreflightError,
     ApkPreflightLimits,
+    FlutterAssetPolicy,
     capture_apk_snapshot,
     preflight_apk,
 )
 from ramo.native.analysis import analyze_authoritative_native
+from ramo.native.flutter_evidence import FlutterEvidencePolicy
+from ramo.native.flutter_identity import FlutterEngineIdentityOptions, FlutterEngineReferences
 from ramo.native.models import (
     DEFAULT_NATIVE_INVENTORY_POLICY,
     NativeInventoryPolicy,
@@ -59,6 +62,7 @@ from ramo.core.workspace import temporary_scan_workspace
 from ramo.orchestration import analyze_layout, record_resource_compatibility_scan
 from ramo.reporting.json_reporter import report_to_dict
 from ramo.reporting.html_reporter import build_html_report
+from ramo.reporting.flutter_report import has_flutter_scope
 from ramo.reporting.native_report import build_native_report, emit_native_report
 from ramo.reporting.html_helpers import (
     EVIDENCE_VIEWER_DIR,
@@ -280,7 +284,11 @@ def scan_apk(
     resource_limits: ResourceLimits = DEFAULT_RESOURCE_LIMITS,
     workspace_parent: Optional[Path] = None,
     runtime_containment: Optional[RuntimeContainmentBackend] = None,
+    flutter: bool = False,
+    flutter_engine_references: FlutterEngineReferences | None = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
+    if flutter_engine_references is not None and not flutter:
+        raise ValueError("Flutter engine references require enabled Flutter analysis.")
     original_apk_path = Path(apk_path).expanduser()
     containment = runtime_containment or create_runtime_containment()
     containment.ensure_supported()
@@ -319,14 +327,24 @@ def scan_apk(
                 authoritative_apk,
                 limits=preflight_limits,
                 native_policy=native_inventory_policy,
+                **({"flutter_asset_policy": FlutterAssetPolicy()} if flutter else {}),
             )
             if not preflight.ok:
                 raise ApkPreflightError(preflight)
 
+            flutter_options = {
+                "flutter_evidence_policy": FlutterEvidencePolicy(),
+                "flutter_engine_options": FlutterEngineIdentityOptions(flutter_engine_references),
+            } if flutter else {}
             native_scan_analysis = analyze_authoritative_native(
                 authoritative_apk,
                 preflight.native_inventory,
                 workspace.input_dir,
+                **flutter_options,
+            )
+            flutter_scope = (
+                flutter and preflight.flutter_assets is not None
+                and has_flutter_scope(preflight.flutter_assets, native_scan_analysis)
             )
 
             out = Output(
@@ -439,7 +457,12 @@ def scan_apk(
                 audit_workspace(workspace.root, resource_limits)
                 layout = collect_layout(jadx_dir, apktool_layout_dir)
                 if not any([layout.java_files, layout.kotlin_files, layout.smali_files, layout.xml_files, layout.asset_text_files]):
-                    raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
+                    if not flutter_scope:
+                        raise RuntimeError("No decompiled content was collected from jadx/apktool output.")
+                    report.partial_scan = True
+                    warning = "No decompiled content was collected. Flutter coverage is limited to verified APK metadata and Native evidence."
+                    report.warnings.append(warning)
+                    out.line(f"[!] {warning}")
 
                 analyze_layout(
                     report,
@@ -456,50 +479,51 @@ def scan_apk(
                 next((result for result in report.source_results if result.source_id == "native_binary"), None),
                 path_privacy=path_privacy,
                 sensitive_redactor=sensitive_redactor,
+                **({"flutter_assets": preflight.flutter_assets} if flutter else {}),
             )
-            emit_native_report(out, native_report)
 
-            report.finished_at = str(datetime.now())
-            report.duration_seconds = time.time() - start
-            out.line("")
-            out.line(f"[+] Scan finished at: {report.finished_at}")
-            out.line(f"[+] Total duration: {report.duration_seconds:.2f} seconds")
-            out.line(f"[+] Partial scan: {report.partial_scan}")
+            def publish_reports(output: Output, viewer_count: int | None = None) -> None:
+                emit_native_report(output, native_report)
 
-            if enable_log and html_path and json_path:
-                viewer_count = write_evidence_viewers(
-                    report,
-                    html_path,
-                    path_privacy,
-                    sensitive_redactor,
-                )
-                html_path.write_text(
-                    build_html_report(
-                        report,
-                        out.raw_lines,
-                        path_privacy,
-                        sensitive_redactor,
-                        native_report=native_report,
-                    ),
-                    encoding="utf-8",
-                    errors="ignore",
-                )
-                json_path.write_text(
-                    json.dumps(
-                        report_to_dict(report, path_privacy, sensitive_redactor, native_report=native_report),
-                        ensure_ascii=False,
-                        indent=2,
-                    ),
-                    encoding="utf-8",
-                    errors="ignore",
-                )
-                out.line(f"[+] TXT report: {txt_path}")
-                out.line(f"[+] HTML report: {html_path}")
-                out.line(f"[+] JSON report: {json_path}")
-                if viewer_count:
-                    out.line(f"[+] Evidence viewers: {html_path.parent / EVIDENCE_VIEWER_DIR} ({viewer_count} files)")
+                report.finished_at = str(datetime.now())
+                report.duration_seconds = time.time() - start
+                output.line("")
+                output.line(f"[+] Scan finished at: {report.finished_at}")
+                output.line(f"[+] Total duration: {report.duration_seconds:.2f} seconds")
+                output.line(f"[+] Partial scan: {report.partial_scan}")
 
-            return True, txt_path, html_path, json_path
+                if enable_log and html_path and json_path:
+                    if viewer_count is None:
+                        viewer_count = write_evidence_viewers(report, html_path, path_privacy, sensitive_redactor)
+                    html_path.write_text(
+                        build_html_report(report, output.raw_lines, path_privacy, sensitive_redactor, native_report=native_report),
+                        encoding="utf-8",
+                        errors="ignore",
+                    )
+                    json_path.write_text(
+                        json.dumps(
+                            report_to_dict(report, path_privacy, sensitive_redactor, native_report=native_report),
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                        errors="ignore",
+                    )
+                    output.line(f"[+] TXT report: {txt_path}")
+                    output.line(f"[+] HTML report: {html_path}")
+                    output.line(f"[+] JSON report: {json_path}")
+                    if viewer_count:
+                        output.line(f"[+] Evidence viewers: {html_path.parent / EVIDENCE_VIEWER_DIR} ({viewer_count} files)")
+
+            if "flutter_analysis" not in native_report:
+                publish_reports(out)
+                return True, txt_path, html_path, json_path
+            # Legacy source viewers need the workspace. Publish the Flutter
+            # projection only after its normal workspace cleanup completes.
+            viewer_count = write_evidence_viewers(report, html_path, path_privacy, sensitive_redactor) if html_path else 0
+
+        publish_reports(out, viewer_count)
+        return True, txt_path, html_path, json_path
     finally:
         if out is not None:
             out.close()

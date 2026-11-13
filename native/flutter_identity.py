@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 import zlib
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Literal
 
+from ramo.core.ingestion import _meaningful_identity_matches, _modification_metadata_matches
 from ramo.native.flutter import LIBFLUTTER_BASENAME, _ANDROID_ELF_ABIS, _matches_android_shared_object
 from ramo.native.flutter_evidence import descriptor_stamp
 from ramo.native.materialization import NativeMaterializedPayload
@@ -97,6 +101,33 @@ class FlutterEngineReferences:
             return cls(document["format_version"], tuple(FlutterEngineReference(**row) for row in rows))
         except (ValueError, TypeError, RecursionError):
             raise ValueError("Invalid Flutter engine reference document.") from None
+
+    @classmethod
+    def from_local_file(cls, path: Path) -> FlutterEngineReferences:
+        """Read an explicitly trusted local file without disclosing its path."""
+        extra_flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            named = path.lstat()
+            if not stat.S_ISREG(named.st_mode) or not 0 < named.st_size <= _MAX_REFERENCE_BYTES:
+                raise ValueError
+            with open(path, "rb", opener=lambda name, flags: os.open(name, flags | extra_flags)) as handle:
+                opened = os.fstat(handle.fileno())
+                if (
+                    not stat.S_ISREG(opened.st_mode) or named.st_size != opened.st_size
+                    or not _meaningful_identity_matches(named, opened)
+                ):
+                    raise ValueError
+                data = handle.read(_MAX_REFERENCE_BYTES + 1)
+                final = os.fstat(handle.fileno())
+                if (
+                    len(data) != opened.st_size or final.st_size != opened.st_size
+                    or not _meaningful_identity_matches(opened, final)
+                    or not _modification_metadata_matches(opened, final)
+                ):
+                    raise ValueError
+        except (OSError, ValueError):
+            raise ValueError("Flutter engine catalog must be a stable bounded local regular file.") from None
+        return cls.from_json_bytes(data)
 
 
 @dataclass(frozen=True)

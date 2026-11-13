@@ -2,6 +2,16 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-3: opt-in Flutter analysis in production reports
+
+- Start at `3addf1f31017174b4f6671331983eddb2104005c` with a clean worktree and index. FL-2 independent Kali discovery ran 1,420 cases with one skip.
+- Add `--flutter` and `--flutter-engine-catalog PATH`. The catalog requires explicit opt-in, is read once before scans and must be a stable bounded local regular file. The operator supplies trusted provenance. Missing catalogs perform no engine digest reads. Invalid supplied catalogs fail as a CLI configuration error.
+- Reuse the private APK snapshot, preflight callbacks, authoritative Native descriptor and post-materialization-cleanup results. Feed accepted FL-1 spans through the FL-2 classifier. Preserve the 43-rule registry, findings, evidence viewers, Native health and all existing analyzer budgets.
+- Extend `native_analysis` with an optional versioned `flutter_analysis` section shared by JSON, HTML and TXT. Omit the extension when disabled or when authoritative evidence shows no Flutter signals. Keep metadata-only observations out of scored findings. Preserve physical ordinals and ZIP offsets, ABI and span locations while capping display rows. Project asset counts and manifest names without exposing arbitrary asset names. Use only recognized ABI labels in new public evidence paths.
+- Keep the existing workspace context and snapshot/preflight order. Publish the Flutter projection only after Native payload and scan workspace cleanup. If external tools produce no decompiled content, Flutter-relevant opt-in scans can still report verified evidence with a partial scan state. Resource and runtime containment failures retain their blocking behavior.
+- Windows 11 / Python 3.14.6: `compileall`, CLI `--help`, 17 focused FL-3 cases, 34 FL-1/FL-2 cases, and `git diff --check` passed. The grouped Native/ELF/APK/Flutter-packaging/rule/reporting regressions ran 979 cases with 3 skips. The combined FL-3 and APK snapshot suite ran 120 cases with 8 skips. Full discovery ran 1,437 cases with 35 skips. Existing scope tests caught two intermediate design choices, a direct packaging type dependency in the scanner and replacement of the original workspace context. The final code preserves both boundaries.
+- The synthetic CLI returned 0 and produced TXT, HTML and JSON with HTTP and credential review, an HTTPS observation and one offline engine match. External tools and runtime containment were test doubles. Independent Kali FL-3 acceptance and a real authorized Flutter corpus evaluation remain pending.
+
 ## FL-2: private Flutter review and verified engine identity
 
 - Start at `08d7be71789ed9ef0536e40b4bc7087a27359710` with a clean worktree and index. FL-1 independent Kali acceptance reported 1,404 discovery cases with one skip. Keep FL-2 internal and opt-in.
