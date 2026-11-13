@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-4: private Dart AOT structural compatibility
+
+- Start at `fcd1bfaeb7e396388730236df9cabd96236db004` with a clean worktree and index. FL-3 independent Kali discovery ran 1,437 cases with one skip.
+- Document pinned Dart VM, ELF writer, version generator and Flutter engine build sources. Recompute source snapshot identifiers and distinguish source-derived profile expectations from real artifact validation.
+- Add a private descriptor probe and a synthetic evaluation suite. Reuse authoritative Native materialization, ELF dynamic symbols and virtual-address mapping. Validate the legacy four-symbol layout and two clustered data headers for one explicit Dart 3.7.0 product profile. Record instruction ranges without reading their payloads. Use symbolic failures and discard results after failed integrity or cleanup.
+- Preserve Native and Flutter production contracts. Keep FL-4 disconnected from the scanner, rules and public reports. Bound optional reads to 512 bytes per artifact and 4 KiB per batch inside existing ELF read limits. Keep compatible synthetic observations `CANDIDATE_UNVERIFIED` until real authorized release fixtures are validated.
+- The candidate covers little-endian ELF64 AArch64 and x86-64 product builds with Android pointer compression. ELF32 is explicitly unsupported by this probe. The compatibility matrix records Dart 2.19.6, Dart 3.7.0 and the later VM-isolate removal commit, including source-recomputed hashes and independent Flutter build-chain references where available.
+- Windows 11 / Python 3.14.6: `compileall`, 11 focused FL-4 cases, 826 Native/ELF/Flutter/APK cases with 3 skips, full discovery of 1,448 cases with 35 skips, and `git diff --check` passed. The earlier full run hit the existing runtime output-versus-CPU timing test. Its isolated rerun and the final full suite passed. A synthetic ARM64 candidate read 860 ELF bytes plus 414 probe bytes. Independent Kali verification and real authorized release fixtures remain pending.
+
 ## FL-3: opt-in Flutter analysis in production reports
 
 - Start at `3addf1f31017174b4f6671331983eddb2104005c` with a clean worktree and index. FL-2 independent Kali discovery ran 1,420 cases with one skip.
