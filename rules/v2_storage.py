@@ -112,6 +112,23 @@ def run_v2_storage_rules(ctx: AnalysisContext) -> None:
 
     manifest_path = ctx.report.manifest.path or ctx.layout.manifest_path or "AndroidManifest.xml"
     if ctx.report.manifest.allow_backup is True:
+        allow_backup_hits = search_text_files(
+            [manifest_path],
+            regexes=compile_any_regex(
+                [r"""\b(?:android:)?allowBackup\s*=\s*["']true["']"""],
+                ignore_case=True,
+            ),
+            max_per_file=1,
+            max_total=1,
+            capture_mode="line",
+        )
+        allow_backup_evidences = allow_backup_hits or [
+            evidence_note(
+                manifest_path,
+                'android:allowBackup="true"',
+                source_type="xml",
+            )
+        ]
         ctx.add_finding(
             rule_id="V2-ALLOW-BACKUP",
             category="V2",
@@ -122,7 +139,7 @@ def run_v2_storage_rules(ctx: AnalysisContext) -> None:
             status="Enabled",
             recommendation="Disable allowBackup for production unless backup exposure is intentionally accepted and documented.",
             references=refs + ["CWE-921"],
-            evidences=[evidence_note(manifest_path, 'android:allowBackup="true"', source_type="xml")],
+            evidences=allow_backup_evidences,
             tags=["manifest", "backup", "misconfiguration"],
         )
 

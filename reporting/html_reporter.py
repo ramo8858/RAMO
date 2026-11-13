@@ -74,7 +74,12 @@ def build_html_report(report: ReportModel, raw_log_lines: Sequence[str]) -> str:
     )
 
     # ----- Summary metrics -----
-    metric_findings_hint = f"{severity_counts.get('Critical', 0)} Critical · {severity_counts.get('High', 0)} High"
+    metric_findings_hint = (
+        f"{severity_counts.get('Critical', 0)} Critical · "
+        f"{severity_counts.get('High', 0)} High\n"
+        f"{severity_counts.get('Medium', 0)} Medium · "
+        f"{severity_counts.get('Low', 0)} Low"
+    )
     duration_text = format_duration_short(report.duration_seconds)
     metrics_html = "".join([
         render_metric("Total findings", str(total_findings), metric_findings_hint),
@@ -335,7 +340,7 @@ h1{font-size:56px;line-height:.98;letter-spacing:-.055em;margin:12px 0 16px;max-
 .metric{background:#fff;border:1px solid var(--line);border-radius:20px;padding:16px;font-family:ui-sans-serif,system-ui}
 .metric .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.10em;font-weight:900}
 .metric .value{font-size:31px;font-weight:950;letter-spacing:-.05em;margin-top:8px}
-.metric .hint{color:#8a8072;font-size:12px;margin-top:5px}
+.metric .hint{color:#8a8072;font-size:12px;margin-top:5px;white-space:pre-line;line-height:1.45}
 .layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px}
 .sidebar{position:sticky;top:18px;align-self:start;background:rgba(251,251,247,.92);border:1px solid var(--line);border-radius:26px;box-shadow:var(--shadow);padding:16px}
 .search{width:100%;border:1px solid var(--line);background:white;border-radius:14px;padding:11px 12px;outline:none;font-family:ui-sans-serif,system-ui}
@@ -421,6 +426,8 @@ h2{font-size:28px;line-height:1.1;margin:0;letter-spacing:-.035em}
 .references-box{margin-top:10px;font-family:ui-sans-serif,system-ui;font-size:13px}
 .references-box summary{cursor:pointer;color:var(--accent);font-weight:900}
 .references-box ul{padding-left:22px;margin:8px 0 0;color:#475569}
+.references-box a{color:var(--blue);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.references-box a:hover{color:var(--accent)}
 .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:18px}
 .table{width:100%;border-collapse:collapse;background:white;min-width:650px}
 .table th,.table td{padding:13px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-family:ui-sans-serif,system-ui;font-size:13px;word-break:break-word}

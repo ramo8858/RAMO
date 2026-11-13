@@ -14,6 +14,7 @@ from ramo.constants import (
     CONFIDENCE_ORDER,
     SEVERITY_ORDER,
     STATUS_ORDER,
+    resolve_finding_references,
     COLOR_BLUE_BOLD,
     COLOR_CYAN,
     COLOR_PURPLE,
@@ -224,6 +225,11 @@ class AnalysisContext:
         source_type = source_types[0] if len(source_types) == 1 else ("mixed" if source_types else "unknown")
         merged_tags = list(dict.fromkeys(list(tags or []) + list(extra_tags)))
         suppressed_count = max(0, total - len(limited))
+        resolved_references = resolve_finding_references(
+            rule_id,
+            category,
+            references,
+        )
         finding = Finding(
             rule_id=rule_id,
             category=category,
@@ -234,7 +240,7 @@ class AnalysisContext:
             status=status,
             source_type=source_type,
             recommendation=recommendation,
-            references=list(references),
+            references=resolved_references,
             evidences=limited,
             tags=merged_tags,
             evidence_count_total=total,

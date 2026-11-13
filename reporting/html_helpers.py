@@ -212,8 +212,30 @@ def render_evidence_block(finding: Finding) -> str:
 def render_references(finding: Finding) -> str:
     if not finding.references:
         return "<div class='desc'>No references recorded.</div>"
-    items = "".join(f"<li>{html_escape(ref)}</li>" for ref in finding.references)
-    return f"<details class='references-box'><summary>References</summary><ul>{items}</ul></details>"
+
+    items: list[str] = []
+    for ref in finding.references:
+        reference_text = str(ref or "").strip()
+        visible_text = html_escape(reference_text)
+
+        if re.match(r"^https?://", reference_text, flags=re.IGNORECASE):
+            safe_href = html.escape(reference_text, quote=True)
+            items.append(
+                "<li>"
+                f"<a href='{safe_href}' target='_blank' rel='noopener noreferrer'>"
+                f"{visible_text}"
+                "</a>"
+                "</li>"
+            )
+        else:
+            items.append(f"<li>{visible_text}</li>")
+
+    return (
+        "<details class='references-box'>"
+        "<summary>References</summary>"
+        f"<ul>{''.join(items)}</ul>"
+        "</details>"
+    )
 
 
 def render_decision_details(finding: Finding) -> str:
