@@ -1,10 +1,92 @@
 # FL-5 Dart AOT release fixture validation
 
-## Gate status
+## FL-5B Dart 3.6 ARM64 image validation
+
+An existing authorized Android ELF64 AArch64 artifact was independently checked with RAMO, `readelf` and bounded clustered-header inspection. Both data headers reported `f956f595844a2f845a55707faaaa51e4`, the legacy quartet was present, and separate file-backed R and RX segments contained their ranges. This corroborates the outer structural format. The engine banner is a secondary hint. Exact artifact build provenance, feature tokens and the new image-header comparison remain separate evidence. The candidate status is `CANDIDATE_UNVERIFIED`.
+
+- **Format selection** — The pinned upstream tool hashes the raw bytes of its 15 listed VM files in order. Recalculation matched for the Dart `3.6.0` tag and `ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04`. Flutter `3.27.0` pins engine `83bacfc52569459a4a654727cad2546820cb0d6a`, whose DEPS pins that Dart revision. The format ID can be shared by different builds. [Dart release generator](https://github.com/dart-lang/sdk/blob/3.6.0/tools/make_version.py), [pinned generator](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/tools/make_version.py), [Flutter engine pin](https://github.com/flutter/flutter/blob/3.27.0/bin/internal/engine.version), [engine DEPS](https://github.com/flutter/engine/blob/83bacfc52569459a4a654727cad2546820cb0d6a/DEPS).
+- **Clustered data** — Read magic, signed length and signed kind from the 20-byte header. Add the four magic bytes to the stored length. Verify kind 3 and compare the 32-byte format ID and bounded NUL-terminated feature string across VM and isolate. The profile requires `product`, `arm64`, `android`, the pinned global flag sequence and inactive target sanitizers. The compression Boolean comes from the explicit token. [Snapshot layout](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/snapshot.h), [length guard](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/snapshot.cc), [serializer](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc), [features](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/dart.cc), [flags](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/flag_list.h).
+- **Four image headers** — For each data symbol, round the clustered length up to 64 bytes and add it to the symbol start. For each instruction symbol, use its start. On Android ARM64 the two image header fields are 8-byte little-endian words. The declared image size must equal the remaining data-symbol extent or the complete instruction-symbol extent and be aligned to 16 bytes. `InstructionsSectionOffset` must be zero for data or 64 for AOT text, with space for the fixed InstructionsSection header. The probe reads only the two image words. [Image fields](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.h), [image writer](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.cc), [alignment](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/pointer_tagging.h), [target words](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/compiler/runtime_api.h), [InstructionsSection layout](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/raw_object.h), [header alignment](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.h), [VM word mode](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/globals.h).
+
+### Independent comparison on Kali
+
+Set `RAMO_FL5B_APK` to the existing authorized APK path in Kali-only storage. Use a Kali-local `RAMO_CHECKOUT` if the environment is isolated from host shares. The workflow writes a private JSON ledger after cleanup. Keep hashes, architecture-specific offsets and extracted bytes local to Kali. Independently compare the APK and ELF SHA-256 with the operator's private record. The following commands use existing tools.
+
+```bash
+set -eu
+umask 077
+: "${RAMO_FL5B_APK:?Set the authorized Kali-local APK path}"
+: "${RAMO_CHECKOUT:?Set the RAMO checkout directory}"
+cd "$RAMO_CHECKOUT"
+export PYTHONPATH="$(dirname "$PWD")"
+work=$(mktemp -d "$HOME/ramo-fl5b.XXXXXX")
+python3 -B -m ramo.tests.evaluate_flutter_aot_fl5 "$RAMO_FL5B_APK" --abi arm64-v8a > "$work/probe.json"
+python3 -B -m ramo.tests.evaluate_flutter_aot_fl5 "$RAMO_FL5B_APK" --abi arm64-v8a > "$work/repeat.json"
+cmp "$work/probe.json" "$work/repeat.json"
+unzip -p "$RAMO_FL5B_APK" 'lib/arm64-v8a/libapp.so' > "$work/libapp.so"
+sha256sum "$RAMO_FL5B_APK" "$work/libapp.so" > "$work/artifacts.sha256"
+LC_ALL=C readelf -W -h -l --dyn-syms "$work/libapp.so" > "$work/readelf.txt"
+```
+
+Use the unique file-backed `LOAD` mapping in `readelf.txt` for each symbol. Derive each file offset as `p_offset + (st_value - p_vaddr)`. Verify full symbol size, R for data and RX for instructions, with write permission clear. Set `vm_data`, `vm_text`, `isolate_data`, `isolate_text` to the four independently derived file offsets (decimal or `0x` hex). This independent reader calculates image locations and compares the two words per image with the private ledger. Run it only after confirming that the extracted file matches the operator's recorded ELF SHA-256 and length.
+
+```bash
+python3 - "$work/libapp.so" "$work/probe.json" "$vm_data" "$vm_text" "$isolate_data" "$isolate_text" <<'PY'
+import json, struct, sys
+from pathlib import Path
+
+with open(sys.argv[2], encoding="utf-8") as ledger:
+    report = json.load(ledger)
+if report["probe_status"] != "CANDIDATE_UNVERIFIED" or len(report["images"]) != 4:
+    raise SystemExit("probe-did-not-produce-four-candidate-images")
+regions = {row["role"]: row for row in report["regions"]}
+images = {row["role"]: row for row in report["images"]}
+labels = ("vm-data", "vm-instructions", "isolate-data", "isolate-instructions")
+features = []
+with open(sys.argv[1], "rb") as elf:
+    file_size = Path(sys.argv[1]).stat().st_size
+    for role, value in zip(labels, sys.argv[3:], strict=True):
+        start = int(value, 0)
+        assert 0 <= start < file_size and start % 64 == 0
+        assert regions[role]["file_offset"] == start
+        elf.seek(start)
+        if role.endswith("-data"):
+            magic, stored_size, kind = struct.unpack("<Iqq", elf.read(20))
+            clustered = stored_size + 4
+            assert magic == 0xdcdcf5f5 and kind == 3 and clustered > 52
+            assert elf.read(32) == b"f956f595844a2f845a55707faaaa51e4"
+            assert clustered == regions[role]["clustered_size_bytes"]
+            flags, terminator, _ = elf.read(min(204, clustered - 52)).partition(b"\0")
+            assert terminator
+            features.append(flags)
+            image_offset = start + ((clustered + 63) // 64) * 64
+        else:
+            image_offset = start
+        elf.seek(image_offset)
+        size, instructions = struct.unpack("<QQ", elf.read(16))
+        assert image_offset + size == start + regions[role]["size_bytes"]
+        assert image_offset + size <= file_size and size % 16 == 0
+        assert instructions == (0 if role.endswith("-data") else 64)
+        assert (image_offset, size, instructions, 8) == tuple(
+            images[role][key] for key in
+            ("file_offset", "size_bytes", "instructions_section_offset", "target_word_bytes")
+        )
+assert features[0] == features[1]
+tokens = features[0].split()
+assert tokens[0] == b"product" and tokens[-3:-1] == [b"arm64", b"android"]
+assert tokens[-1] in (b"compressed-pointers", b"no-compressed-pointers")
+assert report["compressed_pointers"] is (tokens[-1] == b"compressed-pointers")
+print("FL5B_IMAGE_COMPARISON=matched regions=4")
+PY
+```
+
+Before FL-6, confirm this comparison and review unsupported or conflicting real cases independently. The profile remains a candidate until independently identified build provenance is available. FL-5B does not derive object identities or function boundaries from image edges.
+
+## FL-5A Dart 3.7 gate status
 
 FL-5A real-artifact verification is **BLOCKED** pending an authorized, self-built fixture and its independent build-side evidence. The repository contains synthetic ELF fixtures. The Windows host exposes Android tooling and Java, but no Flutter or Dart SDK was found in the configured paths or designated workspace locations. The Kali guest was available through its desktop, and the existing host-only SSH endpoint refused the connection. A suitable SDK and fixture inside Kali have yet to be confirmed. No private collection was searched.
 
-The Dart 3.7.0 Android ELF64 product profile stays `CANDIDATE_UNVERIFIED` for `arm64-v8a` and `x86_64`. `VERIFIED_STRUCTURAL_PROFILE` requires positive, reproducible, independent evidence for the exact ABI and build configuration. FL-5B image-header parsing is gated on that evidence. See the [compatibility matrix](FLUTTER_AOT_COMPATIBILITY.md) for the other unsupported profiles.
+The Dart 3.7.0 Android ELF64 product profile stays `CANDIDATE_UNVERIFIED` for `arm64-v8a` and `x86_64`. `VERIFIED_STRUCTURAL_PROFILE` requires positive, reproducible, independent evidence for the exact ABI and build configuration. Image-header inspection for 3.7.0 remains gated on that evidence. See the [compatibility matrix](FLUTTER_AOT_COMPATIBILITY.md) for the other unsupported profiles.
 
 ## Build the controlled fixtures on Kali
 

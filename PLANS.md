@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-5B: private Dart 3.6 Android ARM64 image inspection
+
+- Start at `a238f77c4e104945cdbad2826350a1ff31d9616a` with a clean worktree and index. Independent baseline Kali discovery passed 1,455 cases with one skip.
+- Reproduce the public Dart 3.6.0 and Flutter 3.27.0 engine Dart pin format identifier. Treat the supplied real-artifact ELF and snapshot header observations as corroboration of the outer format. Build provenance and new image checks require separate evidence.
+- Register a distinct ARM64 product candidate and inspect four bounded image headers on the same materialization descriptor. Retain the Dart 3.7.0 candidate, existing byte budgets, source identity and cleanup gates. Keep the evaluation and the new result private.
+- Add synthetic positive and adversarial tests and document a Kali-only independent comparison. Keep all private fixture paths, artifact hashes and fixture-specific extents outside the repository and patch.
+- The Dart 3.6 profile reads two unsigned 64-bit words from each of four image headers after validating the complete symbols and their file-backed mappings. The synthetic ARM64 fixture consumed 422 probe bytes. The separate comparison procedure matched all four synthetic images. The Dart 3.7.0 outer compatibility checks retain their existing behavior.
+- Windows Python 3.14.6 passed `compileall`, 26 focused cases, full discovery of 1,463 cases with 35 skips, and `git diff --check`. An earlier buffered full invocation was stopped after the independently launched unbuffered full suite passed. The guest SSH endpoint refused the connection. Real FL-5B image and feature checks remain pending on Kali, and the profile remains `CANDIDATE_UNVERIFIED`.
+
 ## FL-5: real Dart AOT validation gate
 
 - Start at `50ad61f931c2e4d4f8a96ad2f8776b9dc8f315b8` with a clean worktree and index. FL-4 independent Kali discovery ran 1,448 cases with one skip.

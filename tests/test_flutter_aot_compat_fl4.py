@@ -52,11 +52,11 @@ def _load(offset, size, flags):
 
 
 def _fixture(*, bits=64, machine=None, features=None, vm=None, isolate=None, names=LEGACY,
-             overrides=None, loads=None, count_source="sysv"):
+             overrides=None, loads=None, count_source="sysv", instructions=(bytes(128), bytes(128))):
     if features is None:
         features = _features(b"arm no-compressed" if bits == 32 else b"arm64 compressed")
-    data = (_data(features) if vm is None else vm, bytes(128),
-            _data(features) if isolate is None else isolate, bytes(128))
+    data = (_data(features) if vm is None else vm, instructions[0],
+            _data(features) if isolate is None else isolate, instructions[1])
     table = bytearray(b"\0")
     symbols = [elf.pack_symbol(bits)]
     for index, name in enumerate(names):

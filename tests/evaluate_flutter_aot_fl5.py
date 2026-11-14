@@ -14,11 +14,12 @@ from typing import BinaryIO
 
 from ramo.core.ingestion import ApkSnapshotError, DEFAULT_APK_PREFLIGHT_LIMITS, capture_apk_snapshot, preflight_apk
 from ramo.core.workspace import temporary_scan_workspace
-from ramo.native.elf import parse_elf_fd
+from ramo.native.elf import PT_LOAD, parse_elf_fd
 from ramo.native.flutter_aot_compat import (
     _DART_370,
     _KNOWN_UNSUPPORTED_VERSIONS,
     _NEW_SYMBOLS,
+    _PROFILES,
     DartAotStatus,
     probe_authoritative_dart_aot,
 )
@@ -63,8 +64,7 @@ def _format_id(fd: int, offset: int) -> str | None:
         value = reader.read_exact(offset + _DART_370.data_header.size, _FORMAT_ID_SIZE)
     # Share recognized source-format identifiers only. Arbitrary header bytes
     # remain private even when an APK puts hex-looking data in this field.
-    known = (_DART_370.version, *_KNOWN_UNSUPPORTED_VERSIONS)
-    return value.decode("ascii") if value in known else None
+    return value.decode("ascii") if value in _PROFILES or value in _KNOWN_UNSUPPORTED_VERSIONS else None
 
 
 def evaluate_fixture(apk: Path, abi: str) -> dict:
@@ -163,6 +163,9 @@ def evaluate_fixture(apk: Path, abi: str) -> dict:
         "snapshot_symbols": snapshot_symbols,
         "snapshot_symbols_omitted": sum(symbol.name in _SNAPSHOT_NAMES for symbol in symbols) - len(snapshot_symbols),
         "regions": [asdict(region) for region in binary.regions],
+        "images": [asdict(image) for image in binary.images],
+        "compressed_pointers": binary.compressed_pointers,
+        "load_segments": [asdict(segment) for segment in parsed.program_headers if segment.p_type == PT_LOAD],
     }
 
 
