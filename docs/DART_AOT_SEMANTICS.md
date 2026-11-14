@@ -1,4 +1,112 @@
-# SA-0 Dart AOT semantic analysis
+# Dart AOT semantic analysis
+
+## SA-2 private object recovery
+
+SA-2 uses the Dart revision `ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04` and the exact SA-0 compressed-pointer Android ARM64 product-profile gate. It reads both clustered streams on the single verified ELF descriptor and returns the private evidence only after the SA-0 integrity and cleanup transaction. The format identifier remains a compatibility witness and the structural profile retains `CANDIDATE_UNVERIFIED`.
+
+- The decoder reads the five prefix fields, checks allocation tag flags and ordering, and assigns consecutive reference IDs starting at the declared base count plus one. It locates the first fill only after consuming all declared allocations and reconciling allocated slots and retained Code entries. Known layouts include fixed count, count plus object sizes or lengths, Class predefined/dynamic subgroups, Code retained/deferred subgroups, Integer inline values, and canonical-table trailers where present. Instance, typed-data and other supported allocation grammars can establish a span independently of fill support. [Serializer and deserializer](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L8671-L8728), [allocation dispatch](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L8850-L9055).
+- Fill handlers cover String, Integer/Mint/Smi, Double, WeakArray, Array, ImmutableArray, TypeArguments, Type, FunctionType, RecordType, TypeParameter, Class, Function and Code. Strings retain one-byte code units or the original little-endian UTF-16 code units, including unpaired surrogates. The reader checks the repeated length/width and stores the exact payload coordinates and byte digest with the private value. The ledger has typed references and a separate serialized Function code index and retained Code ordinal. Heap size is present only for supported objects where the pinned layout warrants it. [String fill](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L6610-L6768), [Class](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L1080-L1198), [Function](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L1879-L1920), [Code](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L3050-L3088).
+- Serialized references use high groups first. Counts use low groups first. The isolate's base slot count must equal the VM's declared total. A reference resolves only when a filled target exists in the correct stream. Unrecovered runtime base slots and targets beyond the recovered fills have separate reasons. Resolution records identity, not target-type validation or reachability. [Reference codec](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/datastream.h#L399-L423), [base slots and roots](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L6921-L7210).
+- An unsupported allocation stops at its tag. An unsupported fill stops at its first unread byte and preserves preceding fills. No resynchronization is attempted. Invalid lengths, IDs, ranges, budgets or integrity checks abort the transaction. Roots, pool/dispatch, deferred units, source recovery and code ownership joins remain outside the verified scope.
+
+SA-2 charges up to 16 MiB across both streams, subject to the remaining ELF read budget. Each stream can declare at most 4,096 clusters and 262,144 total slots and can emit at most 524,288 references, 65,536 strings and 4 MiB of string payload. Read-ahead counts toward the limit. The optional comparator caps input ledger bytes at 256 MiB. The Kali CLI creates an exclusive owner-only ledger and prints only symbolic status. Keep ledgers and the private temporary parent outside the shared directory.
+
+The separate comparator reuses the accepted SA-1 artifact, instruction-table and first-allocation checks. Without calling the SA-2 decoder, it checks declared intervals and cluster tags, then independently encodes reported String lengths and values and compares both allocation/fill length fields and actual payload bytes. It likewise checks byte witnesses for emitted reference IDs, status consistency and fill coordinates. This is a witness comparison of emitted records. It does not independently decode all later allocation grammars, scalar fields or graph edges. A ledger with no witnessed String record cannot satisfy this acceptance check.
+
+### Kali acceptance
+
+Set `RAMO_SA2_APK`, `RAMO_SA1_LEDGER`, `RAMO_SA0_LEDGER` and `RAMO_FL5B_LEDGER` to the four existing private paths supplied for SA-2. Run the following in Kali. The final projection reports counts and ELF coordinates only.
+
+```bash
+set -eu
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_SA2_APK:?Set the authorized APK path}"
+: "${RAMO_SA1_LEDGER:?Set the accepted SA-1 JSON path}"
+: "${RAMO_SA0_LEDGER:?Set the accepted SA-0 JSON path}"
+: "${RAMO_FL5B_LEDGER:?Set the accepted FL-5B JSON path}"
+work=$(mktemp -d /mnt/ramo-build/sa2.XXXXXX)
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp" PYTHONPYCACHEPREFIX="$work/pycache"
+python3 -m compileall -q .
+python3 -B -m unittest -v ramo.tests.test_dart_snapshot_sa2 ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0
+python3 -B -m unittest discover -s tests
+git diff --check
+python3 -B -m ramo.tests.evaluate_dart_snapshot_sa2 "$RAMO_SA2_APK" --private-ledger "$work/objects.json"
+python3 -B -m ramo.tests.compare_dart_snapshot_sa2 "$RAMO_SA2_APK" "$work/objects.json" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+python3 -B - "$work/objects.json" <<'PY'
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+ledger = Path(sys.argv[1])
+assert ledger.stat().st_mode & 0o777 == 0o600
+assert not any((ledger.parent / "tmp").iterdir())
+report = json.loads(ledger.read_text(encoding="utf-8"))["sa2"]
+print("SA2_READ_BYTES", report["bytes_read"], "coverage", report["coverage"], "temp_empty", True)
+for stream in report["streams"]:
+    kinds = dict(sorted(Counter(row["object_type"] for row in stream["records"]).items()))
+    print(stream["role"], stream["status"], "allocations", len(stream["allocation_spans"]),
+          "fill_start", stream["fill_file_offset"], "record_types", kinds, "string_bytes", stream["string_bytes"],
+          "resolved", stream["resolved_reference_count"], "unresolved", stream["unresolved_reference_count"],
+          "blocker", stream["blocker"])
+PY
+```
+
+### Optional AOTopsy differential comparison
+
+The reviewed AOTopsy revision `01011df108eaf5a0c1757cf5842115f9fb8b6303` recognizes `f956f595844a2f845a55707faaaa51e4` under Dart 3.6.2, with five header fields and the corresponding CID and tag layout. Its ARM64 corpus records this 3.6 variant and its static reader contains allocation and fill handlers, both string widths, reference-ID indexes, named objects and Class, Function and Code metadata. The debug paths use best-effort dispatch with broader fallbacks than the pinned SDK. The displayed string path converts code units through Go strings and escapes or truncates values, so raw byte witnesses remain authoritative. Machine-readable exports are available for broader analyses. SA-2 uses its own verified reader and treats tool output as optional corroboration. [Format table](https://github.com/BroNils/aotopsy/blob/01011df108eaf5a0c1757cf5842115f9fb8b6303/internal/snapshot/version.go), [cluster and fill implementation](https://github.com/BroNils/aotopsy/tree/01011df108eaf5a0c1757cf5842115f9fb8b6303/internal/cluster), [exports](https://github.com/BroNils/aotopsy/blob/01011df108eaf5a0c1757cf5842115f9fb8b6303/README.md).
+
+The source uses Go 1.25.4 and `golang.org/x/arch` v0.23.0. It reads ELF and snapshot data statically without a Flutter SDK or Dart VM. An offline run can use a provisioned binary. Redistribution must retain the BSD-3-Clause copyright, conditions and disclaimer and review dependency notices. Only after operator approval, build and record a local digest as follows. An already approved binary at the exact revision can be supplied as `RAMO_APPROVED_AOTOPSY` and skip the build. [Build requirements](https://github.com/BroNils/aotopsy/blob/01011df108eaf5a0c1757cf5842115f9fb8b6303/go.mod), [license](https://github.com/BroNils/aotopsy/blob/01011df108eaf5a0c1757cf5842115f9fb8b6303/LICENSE).
+
+```bash
+set -eu
+umask 077
+pin=01011df108eaf5a0c1757cf5842115f9fb8b6303
+tool=$(mktemp -d /mnt/ramo-build/sa2-tool.XXXXXX)
+git init -q "$tool/src"
+git -C "$tool/src" fetch --depth 1 https://github.com/BroNils/aotopsy.git "$pin"
+git -C "$tool/src" checkout --detach FETCH_HEAD
+test "$(git -C "$tool/src" rev-parse HEAD)" = "$pin"
+(
+  cd "$tool/src"
+  GOTOOLCHAIN=local go mod download
+  GOTOOLCHAIN=local go mod verify
+  GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0 go build -trimpath -ldflags "-X main.commit=$pin" -o "$tool/aotopsy" ./cmd/aotopsy
+)
+sha256sum "$tool/aotopsy" > "$tool/binary.sha256"
+export RAMO_APPROVED_AOTOPSY="$tool/aotopsy"
+```
+
+In the Kali acceptance shell above, stage only the verified ARM64 ELF and run the approved binary under bounded private diagnostics. The numeric limits are initial operator ceilings. Go's memory target is soft, with an independent address-space limit. Keep diagnostics private and compare common role/CID allocation spans and fill coordinates after adding each snapshot's ELF base offset. Compare String IDs, widths and losslessly displayed values and inspect common Class/Function name and owner IDs only when present. Record tool disagreement and early stops independently of exit status. Resource exhaustion or best-effort output without comparable records is inconclusive.
+
+```bash
+: "${RAMO_APPROVED_AOTOPSY:?Set the approved pinned binary path}"
+pin=01011df108eaf5a0c1757cf5842115f9fb8b6303
+timeout -k 1s 5s "$RAMO_APPROVED_AOTOPSY" version | grep -Fq "commit $pin,"
+python3 -B - "$RAMO_SA2_APK" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER" "$work/libapp.so" <<'PY'
+import shutil
+import sys
+from pathlib import Path
+from ramo.tests.compare_dart_snapshot_sa1 import _ledger, compare
+
+apk, sa1, sa0, fl5b, target = map(Path, sys.argv[1:])
+def stage(elf):
+    elf.seek(0)
+    with target.open("xb") as output:
+        shutil.copyfileobj(elf, output, length=1 << 20)
+
+compare(apk, _ledger(sa1), _ledger(sa0), _ledger(fl5b), inspect=stage)
+PY
+(
+  ulimit -v 2097152 -f 32768 -t 120 -c 0
+  export GOMEMLIMIT=768MiB GOMAXPROCS=2
+  timeout -k 3s 120s "$RAMO_APPROVED_AOTOPSY" _debug clusters --lib "$work/libapp.so" --which both --max-steps 4000000 --debug-fill > "$work/aotopsy-clusters.log" 2>&1
+  timeout -k 3s 120s "$RAMO_APPROVED_AOTOPSY" _debug strings --lib "$work/libapp.so" --which both --max-steps 4000000 --max-len 512 --names > "$work/aotopsy-strings.log" 2>&1
+)
+```
 
 ## SA-1 instruction tables and first allocation
 

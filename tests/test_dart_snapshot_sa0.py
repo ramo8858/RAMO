@@ -46,7 +46,9 @@ class DartSnapshotPrefixTests(NativeProductionFixture):
         return temporary_scan_workspace(parent=self.workspace_parent)
 
     def evaluate(self, data, *, path=APP, **options):
-        apk = self.apk((path, data))
+        return self._evaluate_apk(self.apk((path, data)), **options)
+
+    def _evaluate_apk(self, apk, **options):
         before = apk.read_bytes()
         try:
             with patch.object(sa0, "temporary_scan_workspace", side_effect=self.workspace):
@@ -56,8 +58,9 @@ class DartSnapshotPrefixTests(NativeProductionFixture):
             self.assertEqual(list(self.workspace_parent.iterdir()), [])
 
     def test_both_prefixes_retain_declared_metadata_and_precise_provenance(self):
-        result = self.evaluate(_elf())
-        self.assertEqual(result, self.evaluate(_elf()))
+        apk = self.apk((APP, _elf()))
+        result = self._evaluate_apk(apk)
+        self.assertEqual(result, self._evaluate_apk(apk))
         self.assertEqual(result["coverage"], "declared-cluster-prefix-only")
         self.assertEqual(result["probe_status"], "CANDIDATE_UNVERIFIED")
         self.assertEqual(result["identity"]["physical_index"], 1)

@@ -138,7 +138,7 @@ def _comparison(elf, region: dict, text: dict, image: dict, prefix: dict, table:
               canonical, text_start + 128, text_size) == tuple(table[key] for key in table_keys))
 
 
-def compare(apk: Path, evaluated: dict, previous: dict, structural: dict) -> None:
+def compare(apk: Path, evaluated: dict, previous: dict, structural: dict, *, inspect=None) -> None:
     keys = ("apk_sha256", "abi", "identity", "profile", "probe_status", "compressed_pointers", "regions", "images")
     _require(all(evaluated[key] == previous[key] == structural[key] for key in keys))
     _require(evaluated["prefixes"] == previous["prefixes"] and evaluated["prefix_bytes_read"] == previous["prefix_bytes_read"])
@@ -183,6 +183,8 @@ def compare(apk: Path, evaluated: dict, previous: dict, structural: dict) -> Non
                 _comparison(elf, structural["regions"][2 * i], structural["images"][2 * i + 1],
                             structural["images"][2 * i], previous["prefixes"][i], result["instruction_tables"][i],
                             result["first_allocations"][i])
+            if inspect is not None:
+                inspect(elf)
 
 
 def main() -> int:

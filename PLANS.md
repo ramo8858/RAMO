@@ -2,6 +2,17 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-2: private Dart AOT object recovery
+
+- Start at `3316d4ad751cb12b12979912f6d0676807551aec` with a clean index and working tree. Operator-supplied SA-1 Kali acceptance matched both instruction tables and first allocation records with 865,121 additional read bytes and 1,486 passes, one skip.
+- Trace the pinned SDK allocation dispatch, fill order and reference encoding. Recover actual supported records only after a fully accounted allocation pass. Stop at an unsupported record and preserve the first blocker coordinate. Keep the existing descriptor and cleanup transaction and all production behavior.
+- Review pinned AOTopsy source as an optional differential oracle. Implement an independent byte-witness comparison and use synthetic fixtures for allocation, fill, reference, privacy, budget and cleanup regressions. Document private Kali acceptance.
+- The private reader consumed 123 additional bytes on the synthetic APK. VM and isolate recovered 4 and 6 records respectively, including 3 strings with 7 bytes of payload in total, 10 resolved edges and 35 unresolved edges to runtime base slots. The independent comparison matched payload bytes and serialized references and rejected changed witnesses.
+- Stop each affected stream at the first unsupported allocation or fill and retain only validated preceding evidence. A full allocation pass is required for the fill boundary. Roots, object pool, deferred units, code ownership joins and typed-target validation are outside this milestone. Runtime profile status remains `CANDIDATE_UNVERIFIED`. The CLI keeps raw values in an exclusive private ledger.
+- A regression run exposed a timestamp-sensitive SA-0 assertion: two independently created ZIP files can have different DOS timestamps and APK digests. SA-0 and SA-2 now compare repeated reads of the same synthetic APK and retain their digest and mutation checks.
+- A Windows discovery rerun hit a sharing violation during cleanup of an existing subprocess fixture's marker file. The fixture passed alone and in the expanded regression group. Runtime containment code and the subprocess fixture were left untouched.
+- Windows Python 3.14.6 verification covers compileall, 21 focused cases, 801 targeted regression cases (34 skipped), full discovery of 1,495 cases (35 skipped), and Git whitespace. Real-artifact SA-2 acceptance and measurements are pending the operator's run in Kali. AOTopsy was reviewed at the pinned revision without installation or execution. [Kali commands and limitations](docs/DART_AOT_SEMANTICS.md#sa-2-private-object-recovery).
+
 ## SA-1: private Dart 3.6 instruction tables and first allocation
 
 - Start at `be5163714df447abe5fb1417290051f8ddfe37de` with a clean tree and index. The operator independently accepted SA-0 on Kali with 1,479 passes and one skip, both snapshot prefixes, and 278 prefix-read bytes. Keep the candidate status and production boundaries.
