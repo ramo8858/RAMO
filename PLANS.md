@@ -2,6 +2,14 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-1: private Dart 3.6 instruction tables and first allocation
+
+- Start at `be5163714df447abe5fb1417290051f8ddfe37de` with a clean tree and index. The operator independently accepted SA-0 on Kali with 1,479 passes and one skip, both snapshot prefixes, and 278 prefix-read bytes. Keep the candidate status and production boundaries.
+- Verify the pinned ARM64 image container, entry rows, and first canonical String allocation grammar, including the difference between VM and isolate layouts. Give SA-1 a separate bounded read/work policy, reuse the SA-0 transaction and preserve original SA-0 output.
+- Compare the same authorized APK against both private ledgers and a separately written source-derived reader. Run synthetic adversarial and full regressions. Keep outputs private and stop before staging or independent Kali approval.
+- Decoded both synthetic instruction tables and each canonical String allocation record on the shared verified descriptor. Each table held three rows, two retained Code indices and two stack-map frames. The allocations covered reference intervals 5–6 and 9–10. SA-1 read 174 additional bytes. The separate standard-library comparator matched the synthetic APK and rejected tampered metadata. Source-backed unknowns and Kali commands are in `docs/DART_AOT_SEMANTICS.md`.
+- Windows Python 3.14.6: compileall, 13 focused tests, 190 targeted regressions (6 skipped), and 1,487 full discovery cases (35 skipped) passed. The first focused run exposed an incorrect expected byte count and an incorrectly encoded unsupported CID in synthetic tests; corrected both. The guest refused the read-only SSH connectivity probe. Real-artifact SA-1 and independent comparison remain pending on Kali.
+
 ## SA-0: private Dart 3.6 clustered snapshot prefix
 
 - Start from `2c7daedd55bc167bcda6b1bf55e8646769cd7997` with a clean index and working tree. Preserve RC-1, FL-6 and rule behavior. Audit reusable Native and DEX boundaries and verify the Dart 3.6 source pin and candidate grammar.

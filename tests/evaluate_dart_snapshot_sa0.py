@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -131,6 +132,15 @@ def _read_budget(policy: ElfParserPolicy, limit: int, used: int) -> int:
 
 def evaluate(apk: Path, *, elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY) -> dict:
     """Return only declared prefix metadata after both private workspaces close."""
+    return _evaluate(apk, elf_policy=elf_policy)
+
+
+def _evaluate(
+    apk: Path, *, elf_policy: ElfParserPolicy,
+    inspect: Callable[[int, DartAotProbeResult, tuple[_ClusterPrefix, ...], ElfParserPolicy, int], dict] | None = None,
+) -> dict:
+    """Share the private descriptor transaction with the next experimental reader."""
+    extra = {}
     with temporary_scan_workspace() as workspace:
         snapshot = workspace.input_dir / "source.apk"
         capture_apk_snapshot(apk, snapshot)
@@ -169,6 +179,9 @@ def evaluate(apk: Path, *, elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLI
                         _inspect_prefix(reader, structural.regions[index], structural.images[index].size_bytes)
                         for index in (0, 2)
                     )
+                if inspect is not None:
+                    extra = inspect(fd, structural, prefixes, elf_policy,
+                                    parsed.bytes_read + structural.bytes_read + reader.bytes_read)
                 if descriptor_stamp(fd) != stamp:
                     raise SnapshotPrefixError("sa0-payload-changed")
             if descriptor_stamp(handle.fileno()) != snapshot_stamp:
@@ -189,6 +202,7 @@ def evaluate(apk: Path, *, elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLI
         "structural_bytes_read": structural.bytes_read,
         "prefix_bytes_read": reader.bytes_read,
         "prefixes": [asdict(prefix) for prefix in prefixes],
+        **extra,
     }
 
 

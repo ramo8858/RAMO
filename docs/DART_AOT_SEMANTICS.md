@@ -1,5 +1,53 @@
 # SA-0 Dart AOT semantic analysis
 
+## SA-1 instruction tables and first allocation
+
+SA-0's independent Kali acceptance on the existing artifact confirmed 278 additional read bytes, VM and isolate declared table lengths of 168 and 25,570, and first tags with CID 93, canonical and immutable. The VM's 1,168 declared total references equal the isolate's 1,168 declared base references. These are prior stream declarations. SA-1 independently checks the parts of the table and allocation records specified below. The approved candidate remains `CANDIDATE_UNVERIFIED`.
+
+### Pinned layout and validation
+
+- Dart revision `ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04` expands `ClassId` to `String=93`, `OneByteString=94` and `InstructionsSection=21`. The profile is legacy Full AOT, ELF64 little-endian Android ARM64, product mode with compressed pointers. The table offset is measured from the paired **data image**, including its 64-byte header. The serializer places the table bytes in a noncanonical `OneByteString` and hashes it. The mapped writer emits an eight-byte tag including the hash above bit 31 and an eight-byte Smi length word. Compression gives a 30-bit nonnegative Smi value bound; it does not make the mapped writer's 16-byte header eight bytes long. The lower tag encodes CID, read-only GC bits and the 16-byte allocation size units or a zero overflow size tag. [CID expansion](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/class_id.h#L202-L231), [offset and container creation](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.cc#L319-L325), [string conversion](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.cc#L488-L501), [mapped fields](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.cc#L550-L638), [Smi and hash build switches](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/globals.h#L19-L41).
+- The table payload starts with four little-endian uint32 values in order: canonical stack-map offset, row count, first row associated with retained Code, padding. Each row has a text-image-relative PC and payload-relative stack-map offset, both uint32. The declared stream count is the retained suffix count. With zero retained records the writer can still emit rows and leaves the first-retained field at zero. PCs must strictly increase and cover a complete aligned ARM64 instruction within the paired executable payload. Its actual size comes from the mapped InstructionsSection and excludes final object padding. The parser verifies contiguous opaque stack-map frames and their referenced boundaries. It does not interpret the stack maps or count functions. [Table layout](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/raw_object.h#L2297-L2324), [writer, counts and frames](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L8183-L8308), [PC lookup](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.cc#L15877-L15924), [text length](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/image_snapshot.cc#L745-L791).
+- The first supported cluster is canonical immutable `String`. Its signed tag has already been read by SA-0. The next unsigned value is the allocation count, followed by that many values encoding code-unit length in the high bits and one-/two-byte width in bit zero. Reference slots are assigned consecutively from declared base count + 1. For the isolate root, the canonical trailer contains table length, first element and one unsigned gap per included key. All strings participate in this writer's canonical set, so first element is zero. Product hash tables reserve two header slots, use power-of-two capacity and leave an empty slot. VM String allocations omit the trailer. An unsupported first CID or flags stops that stream's allocation parsing with a symbolic status. Malformed data aborts the transaction. No adjacent cluster parser or fill/source-string recovery is included. [String allocation/fill writer](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L6610-L6710), [role-specific dispatch](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L7976-L7978), [canonical gaps](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L1283-L1349), [product table size/header](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/hash_table.h#L217-L221), [header constants](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/hash_table.h#L461-L475), [stream encoding](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/datastream.h#L399-L423).
+
+The separate SA-1 policy allows at most **4 MiB** of reads across both streams, within the existing private ELF read allowance after SA-0 and structural reads. Per stream it allows a **1 MiB** table payload, **65,536** rows, **65,537** stack-map frames, **65,536** first-cluster allocation entries and **768 KiB** of allocation stream bytes. These caps accommodate the observed 25,570 declared isolate entries and leave room for rows with discarded Code, without committing to complete coverage of an unseen table. The bounded ledger contains counters and offsets, no payload bytes. It is returned after descriptor and workspace checks, with the earlier SA-0 fields intact. Production scan policies are outside this evaluator.
+
+AOTopsy's pinned 3.6.2 ARM64 corpus and allocation/fill handlers remain useful for future differential tests of full graphs. No external tool was installed or run in SA-1. Start SA-2 after independent agreement on the actual artifact and retain the separation of VM base references, isolate slots, code-row indices and function attribution. Unsupported adjacent clusters, object fill, roots and code ownership are unresolved. [AOTopsy pinned handlers](https://github.com/BroNils/aotopsy/tree/01011df108eaf5a0c1757cf5842115f9fb8b6303/internal/cluster).
+
+### Kali acceptance
+
+Set the three variables to the authorized APK and existing private SA-0 and FL-5B ledgers. Run from the existing repository share. Keep temporary files and ledgers in the guest's writable private storage. The independent comparator uses standard-library ZIP/struct operations and a separate integer reader. It reconciles APK/ELF hashes with the earlier private ledgers, then checks the five fields, signed tag, first allocation and canonical gaps, mapped header and payload extent, and instruction-table row boundaries. It uses FL-5B coordinates and does not import or invoke the SA-1 parser. Its comparison is scoped to the existing canonical String artifact and does not compare stack-map internals. Print only symbolic acknowledgement and numerical summaries.
+
+```bash
+set -eu
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_SA1_APK:?Set the authorized APK path}"
+: "${RAMO_SA0_LEDGER:?Set the private SA-0 JSON path}"
+: "${RAMO_FL5B_LEDGER:?Set the private FL-5B JSON path}"
+work=$(mktemp -d /mnt/ramo-build/sa1.XXXXXX)
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp"
+python3 -m compileall -q .
+python3 -B -m unittest -v ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0
+python3 -B -m unittest discover -s tests
+git diff --check
+python3 -B -m ramo.tests.evaluate_dart_snapshot_sa1 "$RAMO_SA1_APK" > "$work/metadata.json"
+python3 -B -m ramo.tests.compare_dart_snapshot_sa1 "$RAMO_SA1_APK" "$work/metadata.json" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+test -z "$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -print -quit)"
+python3 -B - "$work/metadata.json" <<'PY'
+import json, sys
+from pathlib import Path
+
+sa1 = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["sa1"]
+for table, allocation in zip(sa1["instruction_tables"], sa1["first_allocations"], strict=True):
+    print(table["role"], "table_rows", table["row_count"], "declared_retained", table["declared_code_table_length"],
+          "first_string_allocations", allocation["allocated_reference_count"])
+print("SA1_READ_BYTES", sa1["bytes_read"])
+PY
+```
+
 ## Baseline and trust boundary
 
 RAMO starts from `2c7daedd55bc167bcda6b1bf55e8646769cd7997`. The operator's Kali acceptance records 1,473 passes and one skip across 1,474 tests, 43 existing rules, and a four-header production comparison for the authorized Dart 3.6 Android AArch64 candidate. That is evidence about the structural probe. The artifact's build provenance and object graph remain unverified.
