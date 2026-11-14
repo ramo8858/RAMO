@@ -6,17 +6,23 @@ import stat
 import unittest
 import warnings
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import replace
+from html import escape
 from pathlib import Path
 from unittest.mock import patch
 
 import ramo.scanner as scanner
 import ramo.tests.test_ingestion as ingestion_fixtures
+from ramo import cli
 from ramo.core.ingestion import DEFAULT_APK_PREFLIGHT_LIMITS, ApkPreflightError, preflight_apk
+from ramo.core.resource_limits import DEFAULT_RESOURCE_LIMITS, WORKSPACE_BYTE_LIMIT, ResourceLimitError
 from ramo.models import ToolRun
 from ramo.native.models import NativeInventoryPolicy
+from ramo.reporting.flutter_report import flutter_report_lines
 from ramo.tests.runtime_fakes import TestRuntimeContainment
+from ramo.tests.test_flutter_aot_fl5b import candidate
+from ramo.tests.test_flutter_evidence_fl1 import APP
 from ramo.tests.test_native_authoritative_6b6b import ELF, LIB, NativeProductionFixture
 
 
@@ -164,7 +170,7 @@ class CaseResourcePreflightTests(NativeProductionFixture):
 
 
 class CaseResourceScannerTests(NativeProductionFixture):
-    def scan_with_blocked_tools(self, apk, *, tool_behavior, log=True, skip_apktool=False):
+    def scan_with_blocked_tools(self, apk, *, tool_behavior, log=True, skip_apktool=False, **options):
         terminal = io.StringIO()
         with (
             patch.object(scanner, "run_command", side_effect=tool_behavior) as run,
@@ -176,6 +182,7 @@ class CaseResourceScannerTests(NativeProductionFixture):
                 apk, enable_log=log, out_base=self.reports, no_color=True,
                 timeout_seconds=30, max_evidence=10, skip_apktool=skip_apktool,
                 workspace_parent=self.workspace_parent, runtime_containment=TestRuntimeContainment(),
+                **options,
             )
         run.assert_not_called()
         collect.assert_not_called()
@@ -223,14 +230,25 @@ class CaseResourceScannerTests(NativeProductionFixture):
         else:
             self.assertEqual((lower.read_bytes(), upper.read_bytes()), (b"lower", b"upper"))
 
-        # Model both a folded filesystem and a tool that maps names to one path.
+        # Model a folded filesystem, tool-level remapping, and omitted output.
         apk = self.apk(*RESOURCE_PAIR)
-        for compatibility in ("case-insensitive-filesystem", "tool-output-remapping"):
+        for compatibility, expected in (
+            ("case-insensitive-filesystem", ("zn.xml", b"lower")),
+            ("tool-output-remapping", ("decoded.xml", b"lower")),
+            ("tool-omits-resource", ("ZN.xml", b"upper")),
+        ):
             with self.subTest(compatibility=compatibility):
                 def merging_tool(out, *, cmd, **options):
                     destination = Path(cmd[-1])
                     for name, content in RESOURCE_PAIR:
-                        output_name = name.casefold() if compatibility == "case-insensitive-filesystem" else "res/decoded.xml"
+                        if compatibility == "case-insensitive-filesystem":
+                            output_name = name.casefold()
+                        elif compatibility == "tool-output-remapping":
+                            output_name = "res/decoded.xml"
+                        elif name == RESOURCE_PAIR[0][0]:
+                            output_name = name
+                        else:
+                            continue
                         target = destination / output_name
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(content)
@@ -239,7 +257,7 @@ class CaseResourceScannerTests(NativeProductionFixture):
                 demonstration = self.root / compatibility
                 self.assertEqual(merging_tool(None, cmd=["synthetic-tool", str(demonstration)]).exit_code, 0)
                 output, = (demonstration / "res").iterdir()
-                self.assertEqual(output.read_bytes(), b"lower")
+                self.assertEqual((output.name, output.read_bytes()), expected)
                 (ok, txt, html, json_file), terminal = self.scan_with_blocked_tools(
                     apk, tool_behavior=merging_tool, log=False, skip_apktool=True,
                 )
@@ -247,6 +265,90 @@ class CaseResourceScannerTests(NativeProductionFixture):
                 self.assertIn("No Native libraries in the authoritative inventory", terminal)
                 self.assertIn(EXTRACTION_UNVERIFIED, terminal)
                 self.assertIn("Partial scan: True", terminal)
+
+    def test_flutter_aot_report_matches_ordinary_scan_while_extraction_is_blocked(self):
+        app = (APP, candidate())
+        # Keep the Native ZIP coordinates identical by changing only the case of one later entry.
+        apk = self.apk(app, RESOURCE_PAIR[0], ("res/xy.xml", RESOURCE_PAIR[1][1]))
+        ok, _, _, ledger = self.scan(apk, log=True, flutter=True)
+        self.assertTrue(ok)
+        baseline = json.loads(ledger.read_text(encoding="utf-8"))["native_analysis"]["flutter_analysis"]
+
+        apk = self.apk(app, *RESOURCE_PAIR)
+        (ok, txt, html, ledger), _ = self.scan_with_blocked_tools(
+            apk, tool_behavior=AssertionError("Tool output provenance is unverified"), flutter=True,
+        )
+        self.assertTrue(ok)
+        report = json.loads(ledger.read_text(encoding="utf-8"))
+        view = report["native_analysis"]["flutter_analysis"]
+        self.assertEqual(view["dart_aot"], baseline["dart_aot"])
+        self.assertEqual(view["dart_aot"]["image_header_count"], 4)
+        self.assertTrue(report["partial_scan"])
+        self.assertEqual(report["check_results"], [])
+        txt_report, html_report = (path.read_text(encoding="utf-8") for path in (txt, html))
+        for line in flutter_report_lines(view):
+            self.assertIn(line, txt_report)
+            self.assertIn(f"<li>{escape(line)}</li>", html_report)
+
+    def test_workspace_audit_rejection_does_not_publish_coverage_or_flutter_aot(self):
+        apk = self.apk(*RESOURCE_PAIR, (APP, candidate()))
+        limits = replace(DEFAULT_RESOURCE_LIMITS, max_workspace_bytes=apk.stat().st_size - 1)
+        with self.assertRaises(ResourceLimitError) as raised:
+            self.scan_with_blocked_tools(
+                apk, tool_behavior=AssertionError("Workspace exceeds the limit"),
+                flutter=True, resource_limits=limits,
+            )
+        self.assertEqual(raised.exception.result.reason_code, WORKSPACE_BYTE_LIMIT)
+        self.assert_no_published_flutter_reports()
+
+    def test_workspace_cleanup_failure_does_not_publish_flutter_aot(self):
+        temporary = scanner.temporary_scan_workspace
+
+        @contextmanager
+        def fail_cleanup(**options):
+            with temporary(**options) as workspace:
+                yield workspace
+            raise OSError("synthetic cleanup failure")
+
+        apk = self.apk(*RESOURCE_PAIR, (APP, candidate()))
+        with patch.object(scanner, "temporary_scan_workspace", side_effect=fail_cleanup):
+            with self.assertRaisesRegex(OSError, "synthetic cleanup failure"):
+                self.scan_with_blocked_tools(
+                    apk, tool_behavior=AssertionError("Resource extraction is blocked"), flutter=True,
+                )
+        self.assert_no_published_flutter_reports()
+
+    def assert_no_published_flutter_reports(self):
+        self.assertEqual(list(self.workspace_parent.iterdir()), [])
+        txt, = self.reports.iterdir()
+        self.assertEqual(txt.suffix, ".txt")
+        text = txt.read_text(encoding="utf-8")
+        self.assertNotIn("Dart AOT structural analysis", text)
+        self.assertNotIn("Partial scan: True", text)
+
+    def test_cli_output_base_label_preserves_requested_report_destination(self):
+        apk = self.apk(*RESOURCE_PAIR)
+        destination = self.root / "operator selected output"
+        terminal = io.StringIO()
+
+        def scan(apk_path, **options):
+            return scanner.scan_apk(
+                apk_path, workspace_parent=self.workspace_parent,
+                runtime_containment=TestRuntimeContainment(), **options,
+            )
+
+        with (
+            patch.object(cli, "is_linux", return_value=True),
+            patch.object(cli, "tool_exists", return_value=True),
+            patch.object(cli, "scan_apk", side_effect=scan),
+            patch.object(scanner, "run_command") as run,
+            redirect_stdout(terminal),
+        ):
+            self.assertEqual(cli.main(["--path", str(apk), "--log", "--out", str(destination)]), 0)
+        run.assert_not_called()
+        self.assertEqual({path.suffix for path in destination.iterdir()}, {".txt", ".html", ".json"})
+        self.assertIn("Output base: reports", terminal.getvalue())
+        self.assertNotIn(str(destination), terminal.getvalue())
 
     def test_normal_apk_still_runs_existing_tool_and_rule_path(self):
         apk = self.apk(("res/ZN.xml", b"resource"), (LIB, ELF))

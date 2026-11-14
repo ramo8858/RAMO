@@ -2,6 +2,14 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## RC-1: case-distinct resource extraction review
+
+- Start at `05c5bf17cd963d54c2db2f87c7d3ca3032380fc3` with a clean working tree and index. Trace ZIP destination classification, scanner dispatch, workspace and source health through report publication.
+- Verify tool destination behavior against versioned sources. Keep the production guard unless an authoritative physical ZIP entry can be attributed to independently verified tool output through the transformations used by the supported versions.
+- Exercise missing and overwritten tool output models, audit and cleanup failures, independent Native and Flutter coverage, report privacy and actual `--out` placement with synthetic fixtures. Document an offline Kali procedure using the existing authorized APK and prior FL-6 report.
+- Decision: keep the existing production guard. ZIP metadata identifies distinct physical records. The legacy layout only sees the surviving tree, while JADX 1.5.5 can rename resources and Apktool 2.12.1 can copy them even when resource decoding is disabled. A case-sensitive destination, successful exit and workspace audit do not attest to one-to-one mapping or preserve a history of writes. The validated Native ELF and Flutter AOT paths remain available. The console output root label is a privacy projection of the actual CLI destination.
+- Windows Python 3.14.6: compileall and whitespace checks passed. RC-1 focused tests passed all 19. The wider regression ran 274 (253 passed, 21 skipped), and full discovery ran 1,474 (1,439 passed, 35 skipped). Four new test methods cover FL-6 parity, audit/cleanup failures and CLI placement. The zero-exit tool simulation also covers missing output. Three documented shell and Python snippets passed syntax checks and the Python snippets ran against synthetic evidence and mocked tools. Live isolated JADX/Apktool measurements and RC-1 comparison against the private FL-6 report remain for independent Kali acceptance.
+
 ## FL-6: opt-in production Dart AOT structural reporting
 
 - Start at `61b8741a467893f9122849d8f29e13bea8ec3ce7` with a clean worktree and index. Operator-supplied FL-5B Kali evidence includes 26 focused cases, 1,463 discovery cases with one skip, and a real ARM64 comparison of four image headers with compressed pointers and 422 probe bytes. Build provenance remains unverified.
