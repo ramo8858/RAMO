@@ -8,6 +8,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ramo.native.flutter_aot_compat import DartAotProbeBatch
     from ramo.native.flutter_evidence import FlutterEvidenceBatch
     from ramo.native.flutter_identity import FlutterEngineIdentityBatch
 
@@ -530,3 +531,4 @@ class AuthoritativeNativeScanAnalysis:
     total_elf_bytes_read: int
     flutter_evidence: FlutterEvidenceBatch | None = field(default=None, repr=False)
     flutter_engine_identity: FlutterEngineIdentityBatch | None = field(default=None, repr=False)
+    flutter_aot: DartAotProbeBatch | None = field(default=None, repr=False)

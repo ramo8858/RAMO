@@ -335,6 +335,7 @@ def scan_apk(
             flutter_options = {
                 "flutter_evidence_policy": FlutterEvidencePolicy(),
                 "flutter_engine_options": FlutterEngineIdentityOptions(flutter_engine_references),
+                "flutter_aot": True,
             } if flutter else {}
             native_scan_analysis = analyze_authoritative_native(
                 authoritative_apk,

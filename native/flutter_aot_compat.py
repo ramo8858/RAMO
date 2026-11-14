@@ -119,6 +119,8 @@ class DartAotProbeResult:
     regions: tuple[DartAotRegion, ...] = ()
     images: tuple[DartAotImage, ...] = ()
     compressed_pointers: bool | None = None
+    snapshot_format_id: str | None = None
+    elf_machine: int | None = None
 
     @property
     def physical_ordinal(self) -> int:
@@ -247,10 +249,11 @@ def _compression_flag(features: bytes, abi: str, profile: _Profile) -> bool:
     return tokens[8] == b"compressed-pointers"
 
 
-def _inspect_payload(
+def inspect_materialized_dart_aot(
     payload: NativeMaterializedPayload, unknown: DartAotProbeResult, parsed: ElfParseResult,
-    *, exact_zip_name: bool, stamp: tuple[int, ...], elf_policy: ElfParserPolicy, remaining: int,
+    *, exact_zip_name: bool, stamp: tuple[int, ...] | None, elf_policy: ElfParserPolicy, remaining: int,
 ) -> DartAotProbeResult:
+    """Inspect the active Native descriptor; the caller must gate publication on cleanup."""
     reader = None
     try:
         identity = unknown.identity
@@ -258,8 +261,6 @@ def _inspect_payload(
         if parsed.status is not ElfParseStatus.PARSED or header is None:
             status = DartAotStatus.UNSUPPORTED if parsed.status is ElfParseStatus.UNSUPPORTED else DartAotStatus.UNKNOWN
             raise _ProbeFailure(parsed.reason_code, status)
-        if not _matches_android_shared_object(unknown.abi, header) or unknown.abi not in _ANDROID_ARCH:
-            raise _ProbeFailure("aot-elf-abi-unsupported", DartAotStatus.UNSUPPORTED)
         if (
             not exact_zip_name or payload.logical_path != identity.logical_path
             or payload.abi != unknown.abi or parsed.file_size != payload.file_size
@@ -267,6 +268,9 @@ def _inspect_payload(
             or descriptor_stamp(payload.file_descriptor) != stamp
         ):
             raise _ProbeFailure("aot-descriptor-unverified")
+        unknown = replace(unknown, elf_machine=header.e_machine)
+        if not _matches_android_shared_object(unknown.abi, header) or unknown.abi not in _ANDROID_ARCH:
+            raise _ProbeFailure("aot-elf-abi-unsupported", DartAotStatus.UNSUPPORTED)
         # Both pinned revisions share this outer header and symbol layout.
         envelope = _DART_370
         symbols = _snapshot_symbols(parsed)
@@ -315,6 +319,7 @@ def _inspect_payload(
             unknown, status=DartAotStatus.CANDIDATE_UNVERIFIED, reason_code="aot-source-profile-matched",
             bytes_read=reader.bytes_read, profile=profile.name,
             regions=regions, images=images, compressed_pointers=compressed if profile.inspect_images else None,
+            snapshot_format_id=profile.version.decode("ascii"),
         )
     except _ProbeFailure as exc:
         status, reason = exc.status, exc.reason
@@ -381,8 +386,10 @@ def probe_authoritative_dart_aot(
                     _MAX_ARTIFACT_READ_BYTES, _MAX_BATCH_READ_BYTES - probe_bytes,
                     elf_policy.max_total_read_bytes - parsed.bytes_read,
                 )
-                pending = _inspect_payload(payload, unknown, parsed, exact_zip_name=names == [True], stamp=stamp,
-                                           elf_policy=elf_policy, remaining=remaining)
+                pending = inspect_materialized_dart_aot(
+                    payload, unknown, parsed, exact_zip_name=names == [True], stamp=stamp,
+                    elf_policy=elf_policy, remaining=remaining,
+                )
         except NativeMaterializationError as exc:
             pending = replace(unknown, reason_code=exc.reason_code, bytes_read=pending.bytes_read)
         except OSError:

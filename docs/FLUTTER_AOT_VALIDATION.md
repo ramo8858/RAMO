@@ -1,5 +1,81 @@
 # FL-5 Dart AOT release fixture validation
 
+## FL-6 production acceptance on Kali
+
+The independent FL-5B evaluation supplied by the operator matched all four image headers of an authorized Android ARM64 artifact, confirmed compressed pointers and consumed 422 of 512 probe bytes. Build provenance remains unavailable. This result validates the prior private probe and provides a reference for the production comparison below.
+
+Use the same authorized APK and the private JSON ledger from the independently checked FL-5B run, referred to as `RAMO_FL5B_LEDGER`. Run in a Kali-local checkout and keep the fixture and all outputs in Kali-only storage. Use the isolated offline environment without host shares described below for untrusted third-party APKs. This procedure uses the already available JADX and the existing Apktool configuration. Use the same tool versions and options for both runs. Run the focused and full test suites from the same checkout before acceptance.
+
+```bash
+set -eu
+umask 077
+: "${RAMO_FL5B_APK:?Set the authorized Kali-local APK path}"
+: "${RAMO_FL5B_LEDGER:?Set the independently checked FL-5B JSON ledger path}"
+: "${RAMO_CHECKOUT:?Set the RAMO checkout directory}"
+cd "$RAMO_CHECKOUT"
+export PYTHONPATH="$(dirname "$PWD")"
+python3 -m compileall -q .
+python3 -B -m unittest ramo.tests.test_flutter_aot_fl6 ramo.tests.test_flutter_aot_fl5b \
+  ramo.tests.test_flutter_aot_compat_fl4 ramo.tests.test_flutter_aot_fl5_evaluation ramo.tests.test_flutter_fl3
+python3 -B -m unittest discover -s tests
+git diff --check
+
+work=$(mktemp -d "$HOME/ramo-fl6.XXXXXX")
+mkdir "$work/baseline" "$work/flutter"
+/usr/bin/time -f 'elapsed_s=%e peak_rss_kib=%M exit=%x' -o "$work/baseline.time" \
+  python3 -B -m ramo --path "$RAMO_FL5B_APK" --log --no-color --out "$work/baseline" > "$work/baseline.console"
+/usr/bin/time -f 'elapsed_s=%e peak_rss_kib=%M exit=%x' -o "$work/flutter.time" \
+  python3 -B -m ramo --path "$RAMO_FL5B_APK" --log --no-color --flutter --out "$work/flutter" > "$work/flutter.console"
+cat "$work/baseline.time" "$work/flutter.time"
+```
+
+The time metrics cover each command and the platform's process-tree resource accounting. They are whole-scan measurements. Tool startup and output variability can dominate the AOT delta. For tighter estimates, repeat in fresh output directories and alternate the order. This is the production comparison against the previously checked four headers and a same-input comparison of rule output and actual RAMO finding scores. It prints only a symbolic outcome and counts.
+
+```bash
+python3 -B - "$work" "$RAMO_FL5B_LEDGER" <<'PY'
+import json, sys
+from html import escape
+from pathlib import Path
+from ramo.core.context import score_finding
+from ramo.models import Finding
+from ramo.reporting.flutter_report import flutter_report_lines
+
+root, prior = map(Path, sys.argv[1:])
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+old_path, = (root / "baseline").glob("*.json")
+new_path, = (root / "flutter").glob("*.json")
+baseline, production, ledger = map(read_json, (old_path, new_path, prior))
+assert baseline["sha256"] == production["sha256"] == ledger["apk_sha256"]
+view = production["native_analysis"]["flutter_analysis"]
+assert "flutter_analysis" not in baseline["native_analysis"]
+aot = view["dart_aot"]
+row, = (row for row in aot["binaries"] if row["abi"] == "arm64-v8a")
+assert row["status"] == ledger["probe_status"] == "CANDIDATE_UNVERIFIED"
+assert row["reason_code"] == ledger["probe_reason_code"]
+assert row["profile"] == ledger["profile"]
+assert all(value == row["snapshot_format_id"] for value in ledger["format_ids"].values())
+assert len(ledger["format_ids"]) == 2
+assert row["compressed_pointers"] is ledger["compressed_pointers"] is True
+assert row["regions"] == ledger["regions"]
+assert row["images"] == ledger["images"] and len(row["images"]) == 4
+assert row["bytes_read"] == ledger["probe_bytes_read"] == 422
+txt = new_path.with_suffix(".txt").read_text(encoding="utf-8")
+html = new_path.with_suffix(".html").read_text(encoding="utf-8")
+for line in flutter_report_lines(view):
+    assert line in txt and f"<li>{escape(line)}</li>" in html
+for field in ("findings", "check_results", "rule_notes", "source_results"):
+    assert baseline[field] == production[field], field
+before, after = ([score_finding(Finding(**row)) for row in report["findings"]]
+                 for report in (baseline, production))
+assert before == after
+print("FL6_PRODUCTION_COMPARISON=matched images=4 finding_scores=" + str(len(after)))
+PY
+```
+
+If the budget prevents four images from being reported, record the symbolic reasons and review both Native and Flutter coverage. Compare independently derived image locations using the [FL-5B procedure](#independent-comparison-on-kali), then resolve any artifact or coverage discrepancy before approving the release.
+
 ## FL-5B Dart 3.6 ARM64 image validation
 
 An existing authorized Android ELF64 AArch64 artifact was independently checked with RAMO, `readelf` and bounded clustered-header inspection. Both data headers reported `f956f595844a2f845a55707faaaa51e4`, the legacy quartet was present, and separate file-backed R and RX segments contained their ranges. This corroborates the outer structural format. The engine banner is a secondary hint. Exact artifact build provenance, feature tokens and the new image-header comparison remain separate evidence. The candidate status is `CANDIDATE_UNVERIFIED`.

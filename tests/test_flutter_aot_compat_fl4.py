@@ -104,7 +104,8 @@ class FlutterAotCompatTests(_FlutterFixture):
                 self.assertGreater(result.regions[2].clustered_size_bytes, 52)
                 self.assertLessEqual(batch.probe_bytes_read, 512)
                 self.assertEqual((result, batch), self.probe(data, path=path))
-                for private in (str(self.root), SECRET.decode(), VERSION.decode()):
+                self.assertEqual(result.snapshot_format_id, VERSION.decode())
+                for private in (str(self.root), SECRET.decode()):
                     self.assertNotIn(private, str(asdict(batch)))
 
     def test_unknown_magic_hash_truncated_header_and_malformed_lengths(self):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ramo.native.elf import parse_elf, parse_elf_fd
@@ -10,6 +11,14 @@ from ramo.native.flutter import (
     LIBFLUTTER_BASENAME,
     _standard_flutter_location,
     identify_flutter_packaging,
+)
+from ramo.native.flutter_aot_compat import (
+    _MAX_ARTIFACT_READ_BYTES,
+    _MAX_BATCH_READ_BYTES,
+    DartAotProbeBatch,
+    DartAotProbeResult,
+    DartAotStatus,
+    inspect_materialized_dart_aot,
 )
 from ramo.native.flutter_identity import (
     FlutterEngineIdentity,
@@ -170,6 +179,7 @@ def analyze_authoritative_native(
     elf_policy: ElfParserPolicy = DEFAULT_ELF_PARSER_POLICY,
     flutter_evidence_policy: FlutterEvidencePolicy | None = None,
     flutter_engine_options: FlutterEngineIdentityOptions | None = None,
+    flutter_aot: bool = False,
 ) -> AuthoritativeNativeScanAnalysis:
     """Analyze an accepted inventory against the private preflight snapshot."""
 
@@ -183,10 +193,12 @@ def analyze_authoritative_native(
     flutter_indicator_count = 0
     engines: list[FlutterEngineIdentity] = []
     engine_bytes_read = 0
+    aot_binaries: list[DartAotProbeResult] = []
+    aot_bytes_read = 0
     parser_invocations = 0
     total_elf_bytes_read = 0
     size_limit = min(NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES, elf_policy.max_file_size)
-    flutter_enabled = flutter_evidence_policy is not None or flutter_engine_options is not None
+    flutter_enabled = flutter_aot or flutter_evidence_policy is not None or flutter_engine_options is not None
     locations = tuple(
         _standard_flutter_location(entry.logical_path) if flutter_enabled else None for entry in entries
     )
@@ -196,23 +208,37 @@ def analyze_authoritative_native(
             entry.uncompressed_size <= size_limit and location is not None and location[1] == LIBAPP_BASENAME
             for entry, location in zip(entries, locations, strict=True)
         )
-        if flutter_evidence_policy is not None and flutter_engine_options is not None else 0
+        if flutter_evidence_policy is not None else 0
     )
+    engine_hashing = (
+        flutter_aot and flutter_engine_options is not None
+        and flutter_engine_options.references is not None and bool(flutter_engine_options.references.records)
+    )
+    engines_left = sum(
+        entry.uncompressed_size <= size_limit and location is not None and location[1] == LIBFLUTTER_BASENAME
+        for entry, location in zip(entries, locations, strict=True)
+    ) if engine_hashing else 0
     for entry, location in zip(entries, locations, strict=True):
-        remaining = policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read - engine_bytes_read
+        remaining = (policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read
+                     - engine_bytes_read - aot_bytes_read)
         flutter_abi = None
         engine_abi = None
+        aot_unavailable = None
         if flutter_enabled:
             eligible = entry.uncompressed_size <= size_limit
             eligible_left -= eligible
             if location is not None:
                 abi, basename = location
-                if basename == LIBAPP_BASENAME and flutter_evidence_policy is not None:
-                    flutter_abi = abi
-                    if flutter_engine_options is not None:
+                if basename == LIBAPP_BASENAME:
+                    if flutter_evidence_policy is not None:
+                        flutter_abi = abi
                         apps_left -= eligible
+                    if flutter_aot:
+                        aot_unavailable = DartAotProbeResult(entry.identity, abi, DartAotStatus.UNKNOWN, "aot-unavailable")
                 elif basename == LIBFLUTTER_BASENAME and flutter_engine_options is not None:
                     engine_abi = abi
+                    if engine_hashing:
+                        engines_left -= eligible
         if entry.uncompressed_size > NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES:
             reason = "native-materialization-oversized"
         elif entry.uncompressed_size > elf_policy.max_file_size:
@@ -227,15 +253,19 @@ def analyze_authoritative_native(
         parse_result = None
         flutter_result = None
         engine_result = None
+        aot_result = None
         if reason is None:
             try:
                 exact_names: list[bool] = []
-                materialization_options = {"observe_exact_name": exact_names.append} if engine_abi is not None else {}
+                materialization_options = (
+                    {"observe_exact_name": exact_names.append}
+                    if engine_abi is not None or aot_unavailable is not None else {}
+                )
                 with materialize_native_payload(
                     authoritative_apk, entry, destination_directory, **materialization_options,
                 ) as payload:
                     stamp = None
-                    if flutter_abi is not None or engine_abi is not None:
+                    if flutter_abi is not None or engine_abi is not None or aot_unavailable is not None:
                         try:
                             stamp = descriptor_stamp(payload.file_descriptor)
                         except OSError:
@@ -249,6 +279,7 @@ def analyze_authoritative_native(
                     # Optional Flutter reads use capacity left after every possible later Native parse.
                     later_slots = min(eligible_left, policy.max_full_parse_results - parser_invocations)
                     native_slack = remaining - parse_result.bytes_read - later_slots * elf_policy.max_total_read_bytes
+                    current_app_bytes = 0
                     if flutter_abi is not None and flutter_evidence_policy is not None:
                         flutter_result = inspect_flutter_binary(
                             payload.file_descriptor,
@@ -263,14 +294,15 @@ def analyze_authoritative_native(
                             ),
                             indicator_limit=flutter_evidence_policy.max_batch_indicators - flutter_indicator_count,
                         )
-                        flutter_bytes_read += flutter_result.bytes_read
+                        current_app_bytes = flutter_result.bytes_read
+                        flutter_bytes_read += current_app_bytes
+                    reserved_app_bytes = 0
+                    if flutter_evidence_policy is not None and (engine_abi is not None or aot_unavailable is not None):
+                        reserved_app_bytes = min(
+                            min(apps_left, later_slots) * flutter_evidence_policy.max_file_bytes,
+                            flutter_evidence_policy.max_batch_bytes - flutter_bytes_read,
+                        )
                     if engine_abi is not None and flutter_engine_options is not None:
-                        reserved_app_bytes = 0
-                        if flutter_evidence_policy is not None:
-                            reserved_app_bytes = min(
-                                min(apps_left, later_slots) * flutter_evidence_policy.max_file_bytes,
-                                flutter_evidence_policy.max_batch_bytes - flutter_bytes_read,
-                            )
                         engine_result = match_flutter_engine(
                             payload, entry.identity, engine_abi, parse_result,
                             exact_zip_name=exact_names == [True],
@@ -283,6 +315,23 @@ def analyze_authoritative_native(
                             ),
                         )
                         engine_bytes_read += engine_result.bytes_read
+                    if aot_unavailable is not None:
+                        reserved_engine_bytes = 0
+                        if engine_hashing and flutter_engine_options is not None:
+                            reserved_engine_bytes = min(
+                                min(engines_left, later_slots) * flutter_engine_options.max_file_bytes,
+                                flutter_engine_options.max_batch_bytes - engine_bytes_read,
+                            )
+                        aot_result = inspect_materialized_dart_aot(
+                            payload, aot_unavailable, parse_result,
+                            exact_zip_name=exact_names == [True], stamp=stamp, elf_policy=elf_policy,
+                            remaining=min(
+                                native_slack - current_app_bytes - reserved_app_bytes - reserved_engine_bytes,
+                                elf_policy.max_total_read_bytes - parse_result.bytes_read,
+                                _MAX_ARTIFACT_READ_BYTES, _MAX_BATCH_READ_BYTES - aot_bytes_read,
+                            ),
+                        )
+                        aot_bytes_read += aot_result.bytes_read
             except NativeMaterializationError as exc:
                 # Exit can fail after a valid parser result. Keep its bytes charged.
                 reason = exc.reason_code
@@ -304,6 +353,14 @@ def analyze_authoritative_native(
                 )
             if engine_result is not None:
                 engines.append(engine_result)
+        if aot_unavailable is not None:
+            if reason is not None:
+                aot_result = replace(
+                    aot_unavailable, reason_code=reason,
+                    bytes_read=aot_result.bytes_read if aot_result is not None else 0,
+                )
+            if aot_result is not None:
+                aot_binaries.append(aot_result)
 
         hardening = (
             evaluate_elf_hardening(parse_result)
@@ -324,4 +381,6 @@ def analyze_authoritative_native(
             FlutterEngineIdentityBatch(tuple(engines), inventory.complete, engine_bytes_read)
             if flutter_engine_options is not None else None
         ),
+        flutter_aot=(DartAotProbeBatch(tuple(aot_binaries), inventory.complete, total_elf_bytes_read, aot_bytes_read)
+                     if flutter_aot else None),
     )

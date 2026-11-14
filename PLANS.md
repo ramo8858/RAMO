@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## FL-6: opt-in production Dart AOT structural reporting
+
+- Start at `61b8741a467893f9122849d8f29e13bea8ec3ce7` with a clean worktree and index. Operator-supplied FL-5B Kali evidence includes 26 focused cases, 1,463 discovery cases with one skip, and a real ARM64 comparison of four image headers with compressed pointers and 422 probe bytes. Build provenance remains unverified.
+- Reuse the authoritative Native materialization descriptor, exact ZIP name observation, ELF parse and integrity stamp. Charge AOT reads to existing per-file and batch limits and reserve the existing Native, Flutter indicator and engine capacity before spending additional read bytes. Discard structural data after a payload or scan workspace cleanup failure.
+- Publish a versioned additive structural section under existing opt-in Flutter reports. Keep candidate status and byte coverage distinct. Preserve scoped provenance and symbolic reasons without raw data, SDK attribution or scored findings.
+- Verify production and report contracts with synthetic APKs, benchmark paired opt-in scans, and document a Kali-only comparison against the previous private ledger. Real FL-6 acceptance remains a separate check.
+- Windows Python 3.14.6 passed compilation, 50 focused Flutter/AOT cases, 1,013 Native/ELF/Flutter/APK/rule/reporting regressions with three skips, and full discovery of 1,470 cases with 35 skips. Whitespace checks passed. A private synthetic scanner comparison reproduced all four image rows against the evaluator. The focused run initially flagged the new public format identifier against a legacy privacy assertion. The updated assertion verifies the pinned public identifier and still checks that private text and paths are absent.
+- Synthetic Native benchmark with FL-1 enabled and identical inputs used 11 alternating pairs after warm-up. Median paired AOT overhead was 0.16 ms, with 422 additional probe bytes. Single-run Python allocation peaks were 156,136 bytes without AOT and 156,616 bytes with AOT. These are not process RSS or full-scan measurements. FL-6 real-APK production acceptance remains pending on Kali.
+
 ## FL-5B: private Dart 3.6 Android ARM64 image inspection
 
 - Start at `a238f77c4e104945cdbad2826350a1ff31d9616a` with a clean worktree and index. Independent baseline Kali discovery passed 1,455 cases with one skip.
