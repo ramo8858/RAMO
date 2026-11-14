@@ -2,6 +2,14 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-0: private Dart 3.6 clustered snapshot prefix
+
+- Start from `2c7daedd55bc167bcda6b1bf55e8646769cd7997` with a clean index and working tree. Preserve RC-1, FL-6 and rule behavior. Audit reusable Native and DEX boundaries and verify the Dart 3.6 source pin and candidate grammar.
+- Implement a private, dependency-free evaluator for one compressed-pointer Android ARM64 `libapp.so`. Reuse snapshot capture, physical ZIP selection, CRC verification, ELF profile checks and the same descriptor. Read fixed-size metadata only, cap additional reads at 512 bytes, and publish after integrity checks and cleanup.
+- Exercise known source-derived encodings and negative fixtures. Document the limited claim, compare tools, define SA-1 through SA-6, and give Kali-only commands to correlate the existing artifact with its private FL-5B ledger.
+- Recalculated the expected format ID from the 15 upstream files and matched the exact Dart 3.6.0 and engine-pinned serializer blob. The private proof reads both declared object prefixes and the first allocation tag without parsing objects or following the declared table offset. Prefer a hybrid design and evaluate pinned AOTopsy metadata and Capstone instruction decoding in later milestones. No external analyzers were installed or run.
+- Windows Python 3.14.6 passed compileall, six new focused tests, 183 wider regressions (six skipped), and 1,480 full discovery cases (35 skipped). The documented comparison passed on a synthetic APK with nine and ten prefix bytes, 273 additional bytes read, and all four structural image headers matching. Earlier focused runs exposed incorrect hand-encoded test vectors; the corrected vectors use the pinned unsigned or signed writer as applicable. The new evaluator has not been run against the private APK in Kali.
+
 ## RC-1: case-distinct resource extraction review
 
 - Start at `05c5bf17cd963d54c2db2f87c7d3ca3032380fc3` with a clean working tree and index. Trace ZIP destination classification, scanner dispatch, workspace and source health through report publication.

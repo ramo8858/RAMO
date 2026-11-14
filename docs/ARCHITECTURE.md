@@ -42,6 +42,8 @@ Produce structured per-file/per-ABI ELF metadata: architecture, bitness, endiann
 
 Detect Flutter packaging, inventory Flutter assets, treat `libapp.so` as application AOT and `libflutter.so` as engine code, fingerprint artifacts when evidence permits, and expose confidence/coverage without promising source recovery.
 
+The production `--flutter` pipeline includes bounded Dart AOT structure reporting. Semantic exploration starts with a private, version-pinned clustered snapshot prefix evaluator and an evidence model with ELF coordinates. See the [SA-0 research and validation plan](DART_AOT_SEMANTICS.md).
+
 ### Rule engine
 
 Keep complex correlation in Python while moving stable metadata and simple patterns into a versioned, validated representation only when that improves maintainability. Preserve stable rule IDs and document migrations.
