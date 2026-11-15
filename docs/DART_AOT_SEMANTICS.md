@@ -1,5 +1,103 @@
 # Dart AOT semantic analysis
 
+## SA-5 private semantic security detection
+
+The approved starting point is `e3a43d0`. Independent SA-4 acceptance matched the authorized ELF with 50 focused Kali passes and 1,521 passes plus three skips in full discovery. The operator observed 22,932 eligible Functions, 538 analyzed, 535 partial, and 512 sampled ranges. The sample yielded 27,539 decoded words, 6,953 blocks (5,635 reachable), 9,095 edges and 2,357 calls. Calls comprised 797 resolved entries, 917 runtime stubs, 12 shared entries, 400 unmapped executable targets and 231 unresolved indirect calls. SA-4 recorded 520 cross-references, 22,963 flow steps and 12,707 unsupported IR words. These are baseline SA-4 counts.
+
+### Detector contract
+
+`SA5-DART-PRNG-001` records an informational observation when original ARM64 `BL` bytes establish a call from a uniquely attributed Function to a uniquely attributed entry whose recovered SDK identity is `dart:math::_Random.nextInt`. The detector follows typed Function → Class → Library references and verifies the Function kind, method name and library URI. For a mangled `_Random` it checks the numeric suffix against the same Library's recovered private key. Source at the pinned Dart revision implements the default generator with multiply-with-carry and gives `_SecureRandom` a separate implementation. Snapshot metadata and executable links are checked structurally. SDK authenticity and the runtime profile remain unverified. [Dart implementation](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/sdk/lib/_internal/vm/lib/math_patch.dart#L182-L221), [Dart API](https://api.dart.dev/dart-math/Random-class.html), [Dart private names](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.cc#L14970-L15044).
+
+A positive record requires a modeled path from a validated sampled entry to the call block. SA-5 narrows SA-4 reachability to opcode families with a supported fallthrough or transfer witness. It stops this proof at unmodeled effects, unknown controls and indirect calls. Conditional edges and earlier direct-call continuations describe possible normal flow, with no predicate or return proof. Missing coverage elsewhere in a range can coexist with a positive local witness. The signed PC-relative immediate establishes the destination address. Argument placement, the generator seed, the returned value and its downstream use are unproven, even when SA-4 records known, unknown or conflicting register facts. The reviewer should trace the result to its consumer and consider `Random.secure()` if that operation requires cryptographic randomness. Related taxonomy describes the security topic and does not record an audit or weakness verdict. [MASVS-CRYPTO-1](https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1/), [MASWE-0012](https://mas.owasp.org/MASWE/MASVS-CRYPTO/MASWE-0012/), [MASTG-TEST-0204](https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0204/), [CWE-338](https://cwe.mitre.org/data/definitions/338.html).
+
+| Classification | Meaning in the private trial |
+| --- | --- |
+| `evidence-supported-observation` | Typed, unique identities and a reachable, byte-witnessed direct call. Confidence applies to the scoped call claim. |
+| `review-required-candidate` | A typed target candidate exists with shared or ambiguous attribution, an incomplete caller identity or a path outside the narrower witness. |
+| `insufficient-evidence` | A sampled call lacks a qualified target, including unresolved indirect calls. This also includes ordinary unrelated calls. |
+| `unsupported-analysis` | A modeled cross-range B is a tail-call candidate outside this detector. Unsupported snapshot and unavailable tool errors stop the run without publishing a ledger. |
+
+Recorded observations carry the rule ID, caller and target identity references, Code and table identities, entry variants, ELF file offset, virtual address, original call word, destination and control/value provenance. The category, limitations, taxonomy and guidance are shared at the rule declaration. The ledger deduplicates by role, caller table row and site for this single rule, and retains up to 1,024 positive records, with a count of additional qualifying sites. Review, insufficient and unsupported sites are counted. Their underlying sampled calls remain in the private graph. Zero observations is a valid partial result.
+
+### Targeting, limits and independent validation
+
+SA-5 reuses the SA-0 descriptor transaction, SA-3 recovery and SA-4 graph and data-flow budgets. It gives up to 384 attributed ranges priority, with exact candidate metadata first and bounded name/URI hints second. It spreads the remainder by table order, retaining at least 128 spread slots when 512 or more ranges are eligible. When hints are scarce, spread fills the available slots. No extra executable reads are spent on selection. Function counters include aliases. Analyzed means at least one reachable decoded word. Partially analyzed counts those analyzed Functions with SA-4 range issues. Unexamined means eligible minus analyzed, including selected Functions without a reachable decoded word. Fully unenumerated records are outside the denominator. The overall coverage is `partial-normal-flow`.
+
+The existing caps are 512 ranges, 512 bytes per range, 256 KiB and 65,536 instruction words per artifact, and 4,096 worklist transfers per range with 262,144 total. The trial reuses the SA-3 instruction, reader, object, pool and reference limits. Its extra work is bounded by recovered Functions, the sampled CFG and the call-site count. The serialized graph plus observations has a 64 MiB ceiling. The exclusive owner-only ledger is published after original descriptor and workspace cleanup checks pass. Console status and the acceptance summary omit paths, strings, offsets, hashes and instruction bytes. The trial is invoked separately from production and carries no risk or report decision.
+
+The comparator reopens the authorized APK through the accepted SA-0 to SA-3 chain, verifies the prior SA-4 graph and the newly selected graph, and reconstructs typed identities, reachable blocks on the narrower opcode model, original branch targets and observation records without calling the detector. It checks missing and added observations as well as their coordinates and the counted dispositions. It does not independently re-run general Capstone, prove actual runtime reachability, replay all register facts or authenticate the SDK implementation. Inline calls, stripped identities, unsupported exceptional paths, unmapped dispatch and sampling can all conceal real usage.
+
+Deferred categories include network protocols and TLS validation, which need resolved APIs and verified protocol or callback behavior. Other crypto configurations need verified argument types and values. Logging and storage need sensitive-source provenance and a resolved consumer. Hardcoded secrets need verified use through object-pool, stack or interprocedural evidence. Before SA-6, use the accepted Kali comparison, report measured coverage, peak memory and runtime, assess precision and recall on controlled fixtures and separately review any opt-in evidence contract, per-ABI coverage, failure isolation and report privacy.
+
+### SA-5 Kali acceptance
+
+Set the eight environment variables below to the existing private artifact paths and approved Python supplied for SA-5. Run the block in Kali Bash. An empty set of observations can pass if the scoped comparison, budgets and privacy checks pass. Keep the resulting ledger on Kali.
+
+```bash
+set -euo pipefail
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_CAPSTONE_PYTHON:?Set the approved Capstone Python path}"
+: "${RAMO_SA5_APK:?Set the authorized APK path}"
+: "${RAMO_SA4_LEDGER:?Set the accepted SA-4 graph ledger path}"
+: "${RAMO_SA3_CAPSTONE_LEDGER:?Set the accepted SA-3 Capstone ledger path}"
+: "${RAMO_SA2_LEDGER:?Set the accepted SA-2 ledger path}"
+: "${RAMO_SA1_LEDGER:?Set the accepted SA-1 ledger path}"
+: "${RAMO_SA0_LEDGER:?Set the accepted SA-0 ledger path}"
+: "${RAMO_FL5B_LEDGER:?Set the accepted FL-5B ledger path}"
+test "$(git rev-parse HEAD)" = e3a43d0e2ba073303239cc0590d34c311fdc9358
+git diff --cached --quiet
+work=$(mktemp -d /mnt/ramo-build/sa5.XXXXXX)
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp" PYTHONPYCACHEPREFIX="$work/pycache"
+export RAMO_SA3_APPROVED_CAPSTONE=1
+"$RAMO_CAPSTONE_PYTHON" -m compileall -q .
+"$RAMO_CAPSTONE_PYTHON" -B -m unittest -v ramo.tests.test_dart_snapshot_sa5 ramo.tests.test_dart_snapshot_sa4 ramo.tests.test_dart_snapshot_sa3 ramo.tests.test_dart_snapshot_sa2 ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0
+"$RAMO_CAPSTONE_PYTHON" -B -m unittest discover -s tests
+git diff --check
+measure=()
+if test -x /usr/bin/time; then
+    measure=(/usr/bin/time -f 'SA5_PROCESS elapsed_seconds=%e max_rss_kib=%M')
+fi
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.evaluate_dart_snapshot_sa5 \
+    "$RAMO_SA5_APK" --private-ledger "$work/semantic.json"
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.compare_dart_snapshot_sa5 \
+    "$RAMO_SA5_APK" "$work/semantic.json" "$RAMO_SA4_LEDGER" "$RAMO_SA3_CAPSTONE_LEDGER" \
+    "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+"$RAMO_CAPSTONE_PYTHON" -B - "$work/semantic.json" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+ledger = Path(sys.argv[1])
+info = ledger.stat()
+assert info.st_uid == os.getuid() and info.st_mode & 0o777 == 0o600
+assert 0 < info.st_size <= 64 << 20
+assert not any((ledger.parent / "tmp").iterdir())
+with ledger.open(encoding="utf-8") as file:
+    result = json.load(file)
+graph, trial = result["sa4"], result["sa5"]
+assert graph["backend"] == "capstone-5.0.6" and trial["coverage"] == "partial-normal-flow"
+counts = graph["counts"]
+assert 0 < counts["ranges"] <= 512 and 0 < counts["executable_bytes"] <= 256 << 10
+assert 0 < counts["decoded"] <= counts["instructions"] <= 65_536
+assert counts["value_flow_steps"] <= 262_144
+assert 0 <= trial["partially_analyzed_functions"] <= trial["analyzed_functions"] <= trial["selected_functions"] <= trial["eligible_functions"]
+assert trial["unexamined_functions"] == trial["eligible_functions"] - trial["analyzed_functions"]
+assert sum(trial["calls"].values()) == counts["calls"]
+assert len(trial["observations"]) <= 1024
+assert trial["calls"]["evidence-supported-observation"] == len(trial["observations"]) + trial["withheld_observations"]
+print("SA5_COVERAGE", {key: trial[key] for key in ("coverage", "eligible_functions", "selected_functions",
+      "analyzed_functions", "partially_analyzed_functions", "unexamined_functions", "withheld_observations")})
+print("SA5_CALLS", trial["calls"])
+print("SA5_RESOURCES", {key: counts[key] for key in ("ranges", "executable_bytes", "instructions", "value_flow_steps")},
+      "ledger_bytes", info.st_size)
+print("SA5_ACCEPTANCE=PASS")
+PY
+```
+
 ## SA-4 private ARM64 graphs and register flow
 
 The operator accepted SA-3 on Kali at `02de34a`: 1,511 full-suite passes with two skips, 15 Capstone-focused passes, and matching independent evidence. The approved APK yielded 172,171 object records, 25,092 recovered Function names, one isolate ObjectPool, 21,762 executable ranges and 65,536 Capstone-decoded words in a 262,144-byte sample. The isolate fill stopped at CID 28, ELF offset 3,283,072. These are baseline observations.
@@ -410,7 +508,7 @@ Reviewed public project sources and repository state in November 2026. None of t
 2. **SA-2 — allocation, fill and references.** Compare source-proven readers with a pinned, approved static backend such as AOTopsy. Record independent expected results from existing fixtures or an existing approved static oracle. Implement or consume bounded cluster grammars, check base slots against the VM reference table, typed references against both namespace and extent, and known-field grammar against exact product flags. Only publish verified selected strings, class and library metadata with byte witnesses. Fuzz truncation, unknown CID, bogus lengths, graph cycles and profile drift. No resynchronization by pattern search.
 3. **SA-3 — Functions, Code, pool, ARM64.** Follow slot -> Function -> code index -> table entry, join Code owner and pool slot kind, cross-check checked/unchecked aliases and candidate intervals. Disassemble verified aligned instruction spans via the approved adapter. Fixtures cover no owner, shared payloads, stubs, trampolines, padding, deferred and unknown code targets, unrooted strings and constant payloads mixed with RX. Compare exact file offsets and branch destinations with a separate decoder on selected ranges.
 4. **SA-4 — references and call graph.** Add basic blocks and verified direct BL, separately label B (including tail jumps), and indirect BLR and dispatch as unresolved unless a bounded def-use proof identifies the target. Resolve PP-relative constants with the pinned compiler layout. Keep FFI, channel, engine and native targets as boundary edges. Model all candidate targets explicitly, with allowlisted uncertainty reasons. Test veneers, loops, callbacks, misaligned targets, unreachable blocks and graph truncation.
-5. **SA-5 — IR and a private detector trial.** Introduce a small normalized IR with loads, constants, branches, calls and unknown effects. Use bounded worklists, alias handling, join/widen limits and termination signals; preserve unknown indirect effects and unresolved reachability. Trial one detector, for example a cleartext literal proven to reach a recognized network API argument, with separate controls for dead code, unrelated strings, unknown target and alternate arguments. Measure false positives, false negatives and reproducibility before any registry change.
+5. **SA-5 — private detector trial.** Use the bounded SA-4 IR and graph. Verify a modeled reachable direct call to the typed SDK identity for non-cryptographic randomness, retaining argument and downstream use as unproven. Measure false positives, false negatives and reproducibility before any registry change.
 6. **SA-6 — production decision.** Define a new opt-in coverage and evidence contract, then wire in only independently verified observations under separate resource accounting where evidence survives cleanup. Preserve existing 43 rules, scoring, text search, DEX, RC-1 and FL-6. Use stable new detector identifiers subject to review. Accept only after Kali comparison with production opt-in off/on, per-ABI coverage and performance, failure isolation and privacy across JSON/TXT/HTML. Do not make the experimental analyzer a default dependency.
 
 ### Evidence and limits

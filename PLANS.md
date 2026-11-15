@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-5: private Dart AOT semantic security detection
+
+- Start from clean `e3a43d0e2ba073303239cc0590d34c311fdc9358`. Reuse the SA-0 descriptor transaction, SA-3 typed identities and SA-4 control flow, with a bounded metadata-priority sample and representative remainder.
+- Trial `SA5-DART-PRNG-001`, an informational observation of a modeled reachable ARM64 `BL` to a uniquely attributed `dart:math::_Random.nextInt` entry. Require typed Function, Class and Library records. A matching name alone, an ambiguous entry, and unresolved calls cannot qualify. Lack of a proven consumer, seed or argument precludes a vulnerability claim. Map only related standards taxonomy.
+- Keep site, target and identity witnesses in an exclusive owner-only ledger. Verify the accepted and selected graphs and reconstruct detector evidence from the original ELF and already accepted typed metadata. Test the success and exclusion paths, tampering, deduplication, resource limits, descriptor integrity and cleanup. Keep the 43 registered rules, scoring, reports and existing analyzers outside the trial.
+- The approved Kali SA-4 evidence contained 22,932 eligible Functions, 538 analyzed, 535 partial, 512 ranges and 2,357 call observations. SA-5 uses 384 metadata-priority slots plus a table-order spread within the same 512-range and 256 KiB executable budget. The extra detector recognizes uniquely attributed direct calls along a narrower, opcode-witnessed normal path and records ambiguous, insufficient and unsupported sites in separate counters. It retains up to 1,024 positive records in a 64 MiB private ledger and never upgrades a finding based on SA-4 register states.
+- The positive synthetic APK produced one independently matched observation from two ranges and 15 sampled words. The independent checker rejected changed bytes, target, file offset, Library, reachability, argument provenance, omitted evidence and a forged IR fallthrough. A Windows synthetic measurement took 0.060 s, traced 445,810 peak Python allocation bytes and produced a 9,759-byte ledger. It measures a small fixture with the synthetic decoder.
+- Windows Python 3.14.6 passed compileall, 58 focused tests with three skips, 340 targeted registry, DEX, containment, Native, Flutter and resource tests with 23 skips, and 1,497 full-discovery tests with 38 skips. The Bash block and embedded Python summary passed syntax checks. Git whitespace, LF and the empty index were verified. Real SA-5 observations, Capstone confirmation and peak RSS await the operator's [Kali acceptance](docs/DART_AOT_SEMANTICS.md#sa-5-kali-acceptance). Zero observations can pass under the scoped comparison.
+
 ## SA-4: private ARM64 graphs and register flow
 
 - Start with the clean approved `02de34af8721fe2f547cfdf1eeee3829ba45d538`. Use the accepted SA-3 object, Code and executable-coordinate recovery on the existing descriptor. Preserve the SA-3 selection and ledger contracts.
