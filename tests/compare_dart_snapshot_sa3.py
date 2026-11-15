@@ -271,16 +271,19 @@ def _compare_mappings(elf, evaluated, previous_sa1):
              and sum(associations[key] for key in ("retained-owned", "retained-shared")) > 0)
 
 
-def compare(apk: Path, evaluated: dict, previous_sa2: dict, previous_sa1: dict, sa0: dict, fl5b: dict):
+def compare(apk: Path, evaluated: dict, previous_sa2: dict, previous_sa1: dict, sa0: dict, fl5b: dict, *,
+            inspect=None):
     _require(all(evaluated[key] == previous_sa2[key] == previous_sa1[key] for key in _IDENTITY))
 
-    def inspect(elf):
+    def verify(elf):
         sa2._verify_records(elf, previous_sa2, previous_sa1)
         sa2._verify_records(elf, evaluated, previous_sa1, key="sa3_objects")
         _old_records_match(previous_sa2["sa2"], evaluated["sa3_objects"])
         _compare_mappings(elf, evaluated, previous_sa1)
+        if inspect is not None:
+            inspect(elf)
 
-    sa1.compare(apk, previous_sa1, sa0, fl5b, inspect=inspect)
+    sa1.compare(apk, previous_sa1, sa0, fl5b, inspect=verify)
 
 
 def _large_ledger(path):

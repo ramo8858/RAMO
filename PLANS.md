@@ -2,6 +2,16 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-4: private ARM64 graphs and register flow
+
+- Start with the clean approved `02de34af8721fe2f547cfdf1eeee3829ba45d538`. Use the accepted SA-3 object, Code and executable-coordinate recovery on the existing descriptor. Preserve the SA-3 selection and ledger contracts.
+- Select and decode bounded, representative or explicit ranges. Build normal-flow blocks and direct-call evidence with exact entry variants, shared identities and conservative boundaries. Track a small register-value domain and keep unresolved control and pool provenance explicit.
+- Check the original ELF independently against accepted SA-3 and earlier ledgers. Add synthetic graph, data-flow, malformed, budget and transaction tests, and document the Kali acceptance and residual coverage limits.
+- The operator's accepted SA-3 snapshot has 172,171 object records, 21,762 validated ranges, 65,536 Capstone-decoded words, and the isolate stop at CID 28. Its accepted full Kali suite had 1,511 passes and two skips. SA-4 treats CID 28 as an exceptional-flow boundary and analyzes verified earlier evidence.
+- The synthetic fixture produced one range, two Function aliases, 40 bytes, eight blocks and eight CFG edges. Five blocks were reachable on modeled edges. The four call observations included a shared direct entry, a direct runtime stub, an unresolved indirect call, and a tail-call candidate. The byte witness rejected altered source words, call targets, reachability and PC cross-references. Graph publication depends on descriptor/workspace integrity and a 64 MiB serialized ledger cap.
+- A Windows synthetic probe took approximately 0.038 seconds and traced 439,920 peak Python allocation bytes for an 8,001-byte ledger. Real executable coverage, elapsed time, peak RSS and ledger size are pending operator Kali execution. [Manual Kali acceptance](docs/DART_AOT_SEMANTICS.md#sa-4-kali-acceptance).
+- Windows Python 3.14.6 passed compileall, 48 focused tests plus two skips, and full discovery with 1,487 passes plus 37 skips. The SA-3 baseline and current evaluator produced identical synthetic ledgers. Git whitespace and the syntax checks for both Kali Bash blocks and the embedded Python summary passed.
+
 ## SA-3-R1: reference budget and diagnostics
 
 - Continue the unstaged SA-3 work at `48e24104bfeb1522c776b86f335f1ddbabd10497`. The operator's original SA-3 Kali run passed compile and Git whitespace, with 33 focused passes plus one skip and 1,506 full-suite passes plus two skips. The authorized APK stopped at `sa2-reference-budget`.

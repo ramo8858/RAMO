@@ -1,5 +1,92 @@
 # Dart AOT semantic analysis
 
+## SA-4 private ARM64 graphs and register flow
+
+The operator accepted SA-3 on Kali at `02de34a`: 1,511 full-suite passes with two skips, 15 Capstone-focused passes, and matching independent evidence. The approved APK yielded 172,171 object records, 25,092 recovered Function names, one isolate ObjectPool, 21,762 executable ranges and 65,536 Capstone-decoded words in a 262,144-byte sample. The isolate fill stopped at CID 28, ELF offset 3,283,072. These are baseline observations.
+
+### Boundaries and Dart semantics
+
+- SA-4 runs inside the SA-0 descriptor transaction and uses SA-3's verified objects, table rows, Code associations, executable mapping and Capstone 5.0.6. It derives checked, unchecked and monomorphic entry variants from each retained Code record. A table row bounds the range from above and can include padding or data. Calls resolve against exact supported entry addresses. A target can have several Function IDs in one row, several row candidates, a verified null-owner runtime stub, or an unresolved destination. The ledger keys destinations by address so repeated calls share alias lists. Unconditional B edges beyond a row are tail-call candidates. BLR remains unresolved, including closure calls and table dispatch. [Dart entry lookup](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L9409-L9445), [Code owners and stubs](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.cc#L18675-L18692), [closure entry-point initialization](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L5256-L5292).
+- The compiler reserves PP=x27, THR=x26, dispatch=x21, CODE=x24 and Dart SP=x15 on this profile. AOT launch setup loads the global pool through THR and removes the object tag before storing PP. Pool loaders can use the single-instruction scaled offset or a multi-instruction address sequence. Exact single-instruction `ldr Xt,[x27,#imm]` geometry with an unproven base gives a slot candidate. A known numeric base instead gives a memory-address observation. Neither the existence of one recovered pool nor entry into a Function proves the runtime binding between PP and that pool. The pool inventory independently counts immediate, tagged, Code, unresolved and runtime-reset evidence. The register model assigns no resolved pool object to sampled loads. [Register conventions](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/constants_arm64.h#L144-L156), [global setup](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/compiler/assembler/assembler_arm64.cc#L1388-L1394), [pool load paths](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/compiler/assembler/assembler_arm64.cc#L439-L461).
+- CID 28 is ExceptionHandlers. Its allocation records handler counts. Fill writes the packed async flag and count, one handled-types reference and per-entry PC offsets, outer try indices and flags. These records are relevant to exceptional control flow. SA-4 limits the CFG to modeled normal edges and preserves CID 28 as the snapshot stop. Validated functions and code can be analyzed with that stop intact. [ExceptionHandlers serialization](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L3737-L3829), [packed header](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/raw_object.h#L2399-L2425).
+
+The CFG splits at known entry points, local branch targets, and instructions following transfers. It distinguishes sampled, unsampled, outside-range, invalid and unavailable successors. Reachability starts at each sampled entry, follows only modeled edges and is local to a range. A call continuation represents a possible return. Unknown bytes or an unsupported control instruction end a modeled path. Some ordinary instruction families retain fallthrough while invalidating register state. Statistics distinguish selected aliases, aliases whose range has a reachable decoded word, partial ranges, unsupported IR and decoded words. A sample that misses every valid entry contributes zero analyzed Functions.
+
+The IR models move-wide constants, register copies, selected non-flag-setting add/subtract forms, ADR/ADRP, selected literal and unsigned-offset integer loads and stores, and explicit control transfers. It preserves constant and address facts, pool geometry candidates, conflicting joins and unknown values. Calls invalidate registers after recording the modeled incoming x0–x7 state. Those observations do not describe a Dart signature, formal argument placement, or all feasible paths. Loads do not read target program memory. There is no stack or alias model, predicate refinement, dispatch/closure resolution, recursion expansion or exception propagation. Worklist exhaustion discards that range's value facts and retains its structural graph.
+
+### Sampling and verification
+
+SA-3 samples in table order and can spend its executable budget before reaching later entries. SA-4 spreads up to 512 attributed ranges evenly through table order, including both ends, or accepts up to 512 explicit `--select ROLE:FUNCTION_ID` values. Aliases selecting the same row share one sample. This yields bounded positional coverage of at most 2.36% of the supplied SA-3 range count before counting aliases. Each range reads at most 512 bytes, with no increase to the 256 KiB and 65,536-word artifact ceilings. Selected ranges can omit interior blocks or even some entry variants. A range's worklist accepts at most 4,096 instruction transfers and the artifact at most 262,144, plus one final pass over sampled reachable instructions. The graph ledger is capped at 64 MiB. SA-3 object, reference, table and ELF limits still apply, and all output depends on successful descriptor rechecks and workspace cleanup.
+
+The independent comparator first revalidates the accepted SA-3 mapping and earlier ledgers against the original APK. Then it checks selected coordinates, original words, supported branch encodings and targets, CFG partition, reachability, runtime-stub and shared-destination witnesses, pool summaries and PC-relative and pool-geometry witnesses. Register-lattice results for arithmetic, copies, conflicts and invalidation have separate synthetic expected cases. The byte comparator does not replay general Capstone or prove the entire register model independently.
+
+### SA-4 Kali acceptance
+
+Use the already approved Capstone Python and the private paths supplied for SA-4. Set `RAMO_CAPSTONE_PYTHON`, `RAMO_SA4_APK`, `RAMO_SA3_CAPSTONE_LEDGER`, `RAMO_SA2_LEDGER`, `RAMO_SA1_LEDGER`, `RAMO_SA0_LEDGER` and `RAMO_FL5B_LEDGER` to those paths. To additionally compare against the accepted SA-3 witness-only ledger, set `RAMO_SA3_WITNESS_LEDGER`. Use Bash on Kali. Keep the ledger inside the private directory and share only the summary.
+
+```bash
+set -euo pipefail
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_CAPSTONE_PYTHON:?Set the approved Capstone Python path}"
+: "${RAMO_SA4_APK:?Set the authorized APK path}"
+: "${RAMO_SA3_CAPSTONE_LEDGER:?Set the accepted SA-3 Capstone ledger path}"
+: "${RAMO_SA2_LEDGER:?Set the accepted SA-2 ledger path}"
+: "${RAMO_SA1_LEDGER:?Set the accepted SA-1 ledger path}"
+: "${RAMO_SA0_LEDGER:?Set the accepted SA-0 ledger path}"
+: "${RAMO_FL5B_LEDGER:?Set the accepted FL-5B ledger path}"
+work=$(mktemp -d /mnt/ramo-build/sa4.XXXXXX)
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp" PYTHONPYCACHEPREFIX="$work/pycache"
+"$RAMO_CAPSTONE_PYTHON" -m compileall -q .
+RAMO_SA3_APPROVED_CAPSTONE=1 "$RAMO_CAPSTONE_PYTHON" -B -m unittest -v ramo.tests.test_dart_snapshot_sa4 ramo.tests.test_dart_snapshot_sa3 ramo.tests.test_dart_snapshot_sa2 ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0
+RAMO_SA3_APPROVED_CAPSTONE=1 "$RAMO_CAPSTONE_PYTHON" -B -m unittest discover -s tests
+git diff --check
+measure=()
+if test -x /usr/bin/time; then
+    measure=(/usr/bin/time -f 'SA4_PROCESS elapsed_seconds=%e max_rss_kib=%M')
+fi
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.evaluate_dart_snapshot_sa4 "$RAMO_SA4_APK" --private-ledger "$work/graphs.json"
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.compare_dart_snapshot_sa4 "$RAMO_SA4_APK" "$work/graphs.json" "$RAMO_SA3_CAPSTONE_LEDGER" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+if test -n "${RAMO_SA3_WITNESS_LEDGER:-}"; then
+    "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.compare_dart_snapshot_sa4 "$RAMO_SA4_APK" "$work/graphs.json" "$RAMO_SA3_WITNESS_LEDGER" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+fi
+"$RAMO_CAPSTONE_PYTHON" -B - "$work/graphs.json" <<'PY'
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+ledger = Path(sys.argv[1])
+size = ledger.stat().st_size
+assert 0 < size <= 64 << 20 and ledger.stat().st_mode & 0o777 == 0o600
+assert not any((ledger.parent / "tmp").iterdir())
+with ledger.open(encoding="utf-8") as lease:
+    run = json.load(lease)["sa4"]
+counts = run["counts"]
+assert run["backend"] == "capstone-5.0.6"
+assert 0 < counts["ranges"] <= 512 and 0 < counts["executable_bytes"] <= 256 << 10
+assert 0 < counts["decoded"] <= counts["instructions"] <= 65_536
+assert 0 < counts["analyzed_functions"] <= counts["functions"] <= counts["eligible_functions"]
+assert counts["value_flow_steps"] <= 262_144
+issues = Counter(issue for graph in run["graphs"] for issue in graph["issues"])
+print("SA4_VALIDATION_COMMANDS=PASS", "coverage", run["coverage"], "selection", run["selection"],
+      "ledger_bytes", size, "temp_empty", True)
+print("SA4_COUNTS", counts, "partial_reasons", dict(issues))
+for snapshot in run["snapshot"]:
+    print(snapshot["role"], "pools", len(snapshot["pools"]), "fill", snapshot["fill_status"], "blocker", snapshot["blocker"])
+PY
+```
+
+For a separate explicit selection, set `RAMO_SA4_FUNCTION` to an attributed Function identity chosen privately from the accepted SA-3 ledger. Repeat `--select` for additional identities. Compare the resulting separate ledger with the same SA-4 comparator.
+
+```bash
+: "${RAMO_SA4_FUNCTION:?Set an attributed role:Function-ID}"
+"$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.evaluate_dart_snapshot_sa4 "$RAMO_SA4_APK" --select "$RAMO_SA4_FUNCTION" --private-ledger "$work/selected-graphs.json"
+"$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.compare_dart_snapshot_sa4 "$RAMO_SA4_APK" "$work/selected-graphs.json" "$RAMO_SA3_CAPSTONE_LEDGER" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+```
+
 ## SA-3 private Function, Code and ARM64 analysis
 
 The approved SA-2 Kali ledger recorded 122,275 objects, 25,092 Function objects, 25,738 Code objects and 31,786 strings. The reference totals were 68,413 resolved and 212,997 unresolved. Allocation spans were 7 for VM and 698 for Isolate. Isolate fill recovery stopped at CID 57, ELF offset 1,765,905. The comparator matched and SA-2 consumed 1,783,976 additional bytes. SA-3 recomputes its evidence from the same verified descriptor and compares it with that prior ledger. These SA-2 counters are baseline observations.

@@ -510,7 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     return 1
 
 
-def _write_private_ledger(path: Path, report: dict, *, byte_limit: int | None = None) -> None:
+def _write_private_ledger(path: Path, report: dict, *, byte_limit: int | None = None,
+                          limit_reason: str = "sa3-ledger-budget") -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -521,7 +522,7 @@ def _write_private_ledger(path: Path, report: dict, *, byte_limit: int | None = 
                 for chunk in json.JSONEncoder(ensure_ascii=True, separators=(",", ":")).iterencode(report):
                     written += len(chunk)
                     if written > byte_limit:
-                        raise ObjectRecoveryError("sa3-ledger-budget")
+                        raise ObjectRecoveryError(limit_reason)
                     output.write(chunk)
             output.write("\n")
     except (OSError, ValueError):

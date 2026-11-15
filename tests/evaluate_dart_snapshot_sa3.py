@@ -179,7 +179,7 @@ def _decode(reader, row, pools, decode, room) -> tuple[int, int]:
     return len(instructions), decoded
 
 
-def _inspect(fd, structural, prefixes, elf_policy, used, *, decode=None):
+def _inspect(fd, structural, prefixes, elf_policy, used, *, decode=None, analyze=None):
     recovered = sa2._inspect(fd, structural, prefixes, elf_policy, used,
                             extra_fills=fills.FILLS, instance_fill=fills.instance_fill,
                             reference_policy=_REFERENCE_POLICY)["sa2"]
@@ -189,7 +189,7 @@ def _inspect(fd, structural, prefixes, elf_policy, used, *, decode=None):
         raise FunctionRecoveryError("sa3-read-budget")
     policy = replace(elf_policy, max_total_read_bytes=limit, max_single_read=min(elf_policy.max_single_read, limit))
     objects = {stream["role"]: {r["reference_id"]: r for r in stream["records"]} for stream in recovered["streams"]}
-    result = []
+    result, layouts = [], []
     functions = attempted = decoded_count = 0
     with BoundedFileReader.from_fd(fd, policy=policy) as reader:
         for i, (prefix, stream) in enumerate(zip(prefixes, recovered["streams"], strict=True)):
@@ -198,8 +198,12 @@ def _inspect(fd, structural, prefixes, elf_policy, used, *, decode=None):
             table = sa1._instruction_table(reader, prefix, data, text, pcs=pcs)
             entries, rows = _mappings(stream, objects, table, pcs, text, _FUNCTION_LIMIT - functions)
             functions += len(entries)
-            pools = _pools(stream, objects)
+            pools = _pools(stream, objects) if analyze is None else []
             result.append({"role": prefix.role, "table": table, "functions": entries, "ranges": rows, "pools": pools})
+            if analyze is not None:
+                layouts.append((text, pcs))
+        if analyze is not None:
+            return analyze(reader, result, recovered, layouts)
         metadata_bytes = reader.bytes_read
         # Read both tables before spending the independent instruction budget.
         for stream in result:
