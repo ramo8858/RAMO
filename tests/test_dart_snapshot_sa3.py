@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 from ramo.core.workspace import temporary_scan_workspace
 from ramo.native.models import DEFAULT_ELF_PARSER_POLICY
-from ramo.tests import compare_dart_snapshot_sa3 as oracle, dart_snapshot_sa3_arm64 as arm64
+from ramo.native.dart_semantic import objects, functions
+from ramo.tests import compare_dart_snapshot_sa3 as oracle
+from ramo.native.dart_semantic import arm64 as arm64
 from ramo.tests import evaluate_dart_snapshot_sa0 as sa0, evaluate_dart_snapshot_sa1 as sa1
 from ramo.tests import evaluate_dart_snapshot_sa2 as sa2, evaluate_dart_snapshot_sa3 as sa3
 from ramo.tests import evaluate_flutter_aot_fl5 as fl5
@@ -166,11 +168,11 @@ class DartSnapshotSa3Tests(NativeProductionFixture):
                 self.report(**options)
 
     def test_resource_limits_bound_instructions_functions_pool_and_ledger(self):
-        with patch.object(sa3, "_INSTRUCTION_LIMIT", 1):
+        with patch.object(functions, "_INSTRUCTION_LIMIT", 1):
             report = self.report()["sa3"]
         self.assertEqual((report["attempted_instructions"], report["executable_bytes_read"]), (1, 4))
         self.assertEqual(report["streams"][1]["ranges"][1]["sample_status"], "budget-limited")
-        with patch.object(sa3, "_FUNCTION_LIMIT", 1), self.assertRaisesRegex(ValueError, "sa3-function-budget"):
+        with patch.object(functions, "_FUNCTION_LIMIT", 1), self.assertRaisesRegex(ValueError, "sa3-function-budget"):
             self.report()
         with patch.object(sa3.fills, "_POOL_LIMIT", 1), self.assertRaisesRegex(ValueError, "sa3-pool-entry-budget"):
             self.report()
@@ -182,7 +184,7 @@ class DartSnapshotSa3Tests(NativeProductionFixture):
     def test_reference_policy_isolated_from_sa2_and_honors_both_ceilings(self):
         baseline = self.report()
         self.assertEqual(baseline["sa3"]["reference_limits"], {"per_stream": 1_048_576, "per_artifact": 1_310_720})
-        limit = sa3._REFERENCE_POLICY.per_stream
+        limit = functions._REFERENCE_POLICY.per_stream
         with sa2.BoundedFileReader(io.BytesIO(b"\x81\x81"), file_size=2, policy=DEFAULT_ELF_PARSER_POLICY) as reader:
             state = sa2._Snapshot("isolate-data", 1, 3, 0, edges=limit - 1, reference_limit=limit)
             cursor = sa2._Cursor(reader, 0, 2)
@@ -193,14 +195,14 @@ class DartSnapshotSa3Tests(NativeProductionFixture):
             self.assertEqual(cursor.offset, 1)
         apk = self.apk((APP, _elf()))
         with (patch.object(sa0, "temporary_scan_workspace", side_effect=self.workspace),
-              patch.object(sa2, "_EDGE_LIMIT", 5)):
+              patch.object(objects, "_EDGE_LIMIT", 5)):
             with self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-reference-budget role=vm-data cid=18"):
                 sa2.evaluate(apk)
             self.assertEqual(sa3.evaluate(apk)["sa3_objects"], baseline["sa3_objects"])
-        with patch.object(sa3, "_REFERENCE_POLICY", sa2._ReferencePolicy(73, 79)):
+        with patch.object(functions, "_REFERENCE_POLICY", sa2._ReferencePolicy(73, 79)):
             self.assertEqual(self.report()["sa3_objects"], baseline["sa3_objects"])
         for policy, scope in ((sa2._ReferencePolicy(72, 79), "stream"), (sa2._ReferencePolicy(73, 78), "artifact")):
-            with (self.subTest(scope=scope), patch.object(sa3, "_REFERENCE_POLICY", policy),
+            with (self.subTest(scope=scope), patch.object(functions, "_REFERENCE_POLICY", policy),
                   self.assertRaisesRegex(sa2.ObjectRecoveryError,
                                          "sa2-reference-budget role=isolate-data cid=23 .*"
                                          "consumed_references=72 requested_references=1 reference_limit=72 "
@@ -213,7 +215,7 @@ class DartSnapshotSa3Tests(NativeProductionFixture):
         ledger = self.root / "private.json"
         stdout, stderr = io.StringIO(), io.StringIO()
         with (patch.object(sa0, "temporary_scan_workspace", side_effect=self.workspace),
-              patch.object(sa3, "_REFERENCE_POLICY", sa2._ReferencePolicy(5, 80)),
+              patch.object(functions, "_REFERENCE_POLICY", sa2._ReferencePolicy(5, 80)),
               patch.object(sa3.sys, "platform", "linux"), redirect_stdout(stdout), redirect_stderr(stderr)):
             self.assertEqual(sa3.main([str(apk), "--private-ledger", str(ledger)]), 1)
         self.assertFalse(ledger.exists())

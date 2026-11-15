@@ -42,7 +42,9 @@ Produce structured per-file/per-ABI ELF metadata: architecture, bitness, endiann
 
 Detect Flutter packaging, inventory Flutter assets, treat `libapp.so` as application AOT and `libflutter.so` as engine code, fingerprint artifacts when evidence permits, and expose confidence/coverage without promising source recovery.
 
-The production `--flutter` pipeline includes bounded Dart AOT structure reporting. Semantic exploration starts with a private, version-pinned clustered snapshot prefix evaluator and an evidence model with ELF coordinates. See the [SA-0 research and validation plan](DART_AOT_SEMANTICS.md).
+The production `--flutter` pipeline includes bounded Dart AOT structure reporting. The separate `--flutter-semantic` option implies `--flutter` and adds semantic analysis to the supported Android ARM64 Dart AOT profile. Native analysis reuses the validated APK member descriptor for ELF parsing, Flutter indicators, the structural probe and the semantic pass. Existing Native and Flutter reads take priority. The workspace releases the member before the scan publishes its Flutter reports.
+
+`native/dart_semantic/` separates snapshot prefix and table parsing, object and Function recovery, ARM64 decoding, CFG and value flow, and the semantic detector. Capstone is resolved after the supported structural candidate gate. `reporting/flutter_semantic_report.py` supplies the projected metadata and informational observations for JSON, TXT and escaped HTML. Findings, check results, SourceHealth and risk scoring retain their existing inputs. See the [report contract and acceptance matrix](DART_AOT_SEMANTICS.md#sa-6-production-flutter-semantic-analysis).
 
 ### Rule engine
 

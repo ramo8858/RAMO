@@ -34,8 +34,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--skip-apktool", action="store_true", help="Skip apktool extraction (reduces Smali/native coverage)")
     parser.add_argument("--flutter", action="store_true", help="Enable bounded Flutter evidence and coverage in reports")
     parser.add_argument(
+        "--flutter-semantic", action="store_true",
+        help="Enable bounded Dart AOT semantic analysis for supported ARM64 snapshots (implies --flutter)",
+    )
+    parser.add_argument(
         "--flutter-engine-catalog", metavar="PATH",
-        help="Trust this local v1 engine reference catalog for offline identification (requires --flutter)",
+        help="Trust this local v1 engine reference catalog for offline identification (requires a Flutter option)",
     )
     return parser
 
@@ -44,8 +48,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     argv = argv if argv is not None else sys.argv[1:]
     parser = build_arg_parser()
     args = parser.parse_args(argv)
-    if args.flutter_engine_catalog is not None and not args.flutter:
-        parser.error("--flutter-engine-catalog requires --flutter")
+    if args.flutter_engine_catalog is not None and not (args.flutter or args.flutter_semantic):
+        parser.error("--flutter-engine-catalog requires --flutter or --flutter-semantic")
     sensitive_redactor = SensitiveRedactor()
 
     if not is_linux():
@@ -63,6 +67,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("[!] Flutter engine catalog rejected. Select a stable, trusted local v1 JSON catalog.")
             return 2
     flutter_options = {"flutter": True, "flutter_engine_references": references} if args.flutter else {}
+    if args.flutter_semantic:
+        flutter_options = {"flutter_semantic": True, "flutter_engine_references": references}
 
     success_count = 0
     failure_count = 0

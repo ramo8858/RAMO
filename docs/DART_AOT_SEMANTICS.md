@@ -1,5 +1,135 @@
 # Dart AOT semantic analysis
 
+## SA-6 production Flutter semantic analysis
+
+Independent Kali acceptance at `71a4bb6` passed 11 focused SA-5 tests and 1,531 full-suite cases with four skips. The authorized artifact yielded 172,171 recovered objects, 25,092 Function names, 25,091 Class and Library associations, 21,762 executable ranges and 329,668 resolved references. SA-3 decoded 65,536 words. SA-5 analyzed 559 of 22,932 eligible Functions (553 partial and 22,373 unexamined), with 512 ranges, 23,128 decoded words, 5,843 blocks, 7,580 CFG edges, 2,009 calls, 502 cross-references and 19,781 value-flow steps. The comparator matched and the detector produced zero observations. These are the accepted SA-5 results.
+
+### CLI and dependency
+
+`--flutter-semantic` implies `--flutter`, including eligibility for `--flutter-engine-catalog`. Default scans omit the Flutter section as before. Structural-only Flutter reports show a disabled semantic status. An opted-in scan without an eligible ARM64 libapp reports unavailable analysis and skips the decoder and snapshot parser. The RAMO CLI runs on Kali Linux. The target is a little-endian Android ARM64 product snapshot matching the pinned Dart 3.6 structural candidate and compressed-pointer layout. The runtime profile remains unauthenticated.
+
+Reuse the approved Capstone environment if available. For a new Kali environment, install a reviewed wheel explicitly and compare its SHA-256 to the pinned release's wheel metadata before approving it. RAMO checks the Python distribution and binding versions and the native API major/minor, then initializes ARM64 decoding. Keep the import and dynamic library search paths under operator control. Capstone is optional, under the BSD 3-clause license, and is neither installed nor redistributed by RAMO. Existing Structural Flutter, Native and Java/DEX behavior works without it. [Pinned release and wheels](https://pypi.org/project/capstone/5.0.6/#files), [License](https://github.com/capstone-engine/capstone/blob/5.0.6/LICENSE.TXT).
+
+```bash
+python3 -m venv /mnt/ramo-build/ramo-capstone-5.0.6
+/mnt/ramo-build/ramo-capstone-5.0.6/bin/python -m pip install --only-binary=:all: 'capstone==5.0.6'
+cd /media/sf_RAMO-Work
+/mnt/ramo-build/ramo-capstone-5.0.6/bin/python -c 'from ramo.native.dart_semantic.arm64 import load_capstone; load_capstone(); print("CAPSTONE_ARM64=ready")'
+```
+
+### Report contract and coverage
+
+Version 1 extends `native_analysis.flutter_analysis.semantic_analysis` with status, reason, supported profile/ABI, required backend, ZIP ordinal when selected, elapsed time when measured, budgets and observed reads, recovery and scoped Function coverage, ARM64/CFG counters, call destinations, and detector dispositions. Status values are `disabled`, `unsupported`, `incomplete`, `failed` and `completed-with-partial-coverage`. A null observation count means no detector result is available. A completed result with count zero describes only the sampled normal flow. The analysis provides no security PASS.
+
+`SA5-DART-PRNG-001` retains its informational direct-call contract. Up to 16 public rows contain the fixed rule ID, status, confidence and numerical ELF and virtual addresses. Counts account for omitted rows. Raw bytes, names from the snapshot, register facts, secret values and physical paths stay outside the semantic projection. One text projection feeds TXT and escaped HTML. Invalid semantic projection data yields a fixed failure record. General report I/O uses the scanner's existing failure handling.
+
+The existing exact-entry Native materialization supplies one descriptor. Semantic analysis reads at most 21,234,176 additional bytes for one exact `lib/arm64-v8a/libapp.so` per APK, within existing per-ELF and scan-wide budgets. Native parsing, Flutter indicators, engine identity and structural analysis have priority. Failed attempts charge the grant when actual reads are unknown. The validated limits of 512 ranges, up to 512 bytes per range, 256 KiB executable bytes and 262,144 value-flow steps still apply. Descriptor mutation or member cleanup failure discards provisional observations. The private evaluators remain separate and write exclusive owner-only ledgers. Production publishes the bounded projection after workspace cleanup.
+
+The case-sensitive resource guard continues to skip JADX/Apktool extraction. It retains Native and Flutter evidence from the verified descriptor. Remaining gaps include partial Function coverage, indirect dispatch, unverified ObjectPool binding, exception edges, unsupported Dart profiles, source reconstruction and additional semantic detectors. Capstone decodes in process. Python-level decoding and resource failures produce status, while a native decoder crash or host termination falls outside that error handling.
+
+### SA-6 Kali final acceptance
+
+Use the authorized paths supplied for SA-6. Set the nine variables below and run the block in Kali Bash. It keeps the three production scan modes, the independent witness and persistent logs in private Kali storage under `/mnt/ramo-build`. The existing SA-5 acceptance and regression logs remain baseline records.
+
+```bash
+set -euo pipefail
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_CAPSTONE_PYTHON:?Set the approved Capstone Python path}"
+: "${RAMO_SA6_APK:?Set the authorized APK path}"
+: "${RAMO_SA5_LEDGER:?Set the accepted SA-5 semantic ledger path}"
+: "${RAMO_SA4_LEDGER:?Set the accepted SA-4 graph ledger path}"
+: "${RAMO_SA3_CAPSTONE_LEDGER:?Set the accepted SA-3 Capstone ledger path}"
+: "${RAMO_SA2_LEDGER:?Set the accepted SA-2 ledger path}"
+: "${RAMO_SA1_LEDGER:?Set the accepted SA-1 ledger path}"
+: "${RAMO_SA0_LEDGER:?Set the accepted SA-0 ledger path}"
+: "${RAMO_FL5B_LEDGER:?Set the accepted FL-5B ledger path}"
+work=$(mktemp -d /mnt/ramo-build/sa6.XXXXXX)
+mkdir "$work"/{tmp,default,structural,semantic}
+export TMPDIR="$work/tmp" PYTHONPYCACHEPREFIX="$work/pycache" RAMO_SA3_APPROVED_CAPSTONE=1
+exec > >(tee -a "$work/acceptance.log") 2>&1
+printf 'Private acceptance directory: %s\n' "$work"
+test "$(git rev-parse HEAD)" = 71a4bb600436ab20e6d9e6db9faf7ab3dbcfe376
+git diff --cached --quiet
+git diff --check
+"$RAMO_CAPSTONE_PYTHON" -m compileall -q .
+"$RAMO_CAPSTONE_PYTHON" -B -c 'from ramo.native.dart_semantic.arm64 import load_capstone; load_capstone(); print("CAPSTONE_ARM64=ready")'
+"$RAMO_CAPSTONE_PYTHON" -B -m unittest -v ramo.tests.test_flutter_semantic_sa6 \
+    ramo.tests.test_dart_snapshot_sa5 ramo.tests.test_dart_snapshot_sa4 ramo.tests.test_dart_snapshot_sa3 \
+    ramo.tests.test_dart_snapshot_sa2 ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0 \
+    ramo.tests.test_flutter_aot_fl6 ramo.tests.test_case_sensitive_resources ramo.tests.test_dex_1 \
+    ramo.tests.test_dex_2 ramo.tests.test_rule_registry |& tee "$work/focused.log"
+"$RAMO_CAPSTONE_PYTHON" -B -m unittest discover -s tests |& tee "$work/regression.log"
+measure=()
+if test -x /usr/bin/time; then
+    measure=(/usr/bin/time -f 'SA6_PROCESS elapsed_seconds=%e max_rss_kib=%M')
+fi
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo --path "$RAMO_SA6_APK" --log --out "$work/default" --no-color
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo --path "$RAMO_SA6_APK" --flutter --log --out "$work/structural" --no-color
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo --path "$RAMO_SA6_APK" --flutter-semantic --log --out "$work/semantic" --no-color
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.evaluate_dart_snapshot_sa5 \
+    "$RAMO_SA6_APK" --private-ledger "$work/private-semantic.json"
+"${measure[@]}" "$RAMO_CAPSTONE_PYTHON" -B -m ramo.tests.compare_dart_snapshot_sa5 \
+    "$RAMO_SA6_APK" "$work/private-semantic.json" "$RAMO_SA4_LEDGER" "$RAMO_SA3_CAPSTONE_LEDGER" \
+    "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+"$RAMO_CAPSTONE_PYTHON" -B - "$work" "$RAMO_SA5_LEDGER" <<'PY'
+import json
+import sys
+from html import escape
+from pathlib import Path
+
+from ramo.reporting.flutter_semantic_report import semantic_report_lines
+from ramo.rules.registry import RULE_REGISTRY
+
+work, prior = map(Path, sys.argv[1:])
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def documents(mode):
+    path, = (work / mode).glob("RAMO_*.json")
+    return read(path), path.with_suffix(".txt").read_text(encoding="utf-8"), path.with_suffix(".html").read_text(encoding="utf-8")
+
+default, _, _ = documents("default")
+structural, _, _ = documents("structural")
+enabled, txt, html = documents("semantic")
+assert "flutter_analysis" not in default["native_analysis"]
+assert len(RULE_REGISTRY) == 43
+for field in ("findings", "rule_notes", "check_results", "source_results"):
+    assert default[field] == structural[field] == enabled[field], field
+legacy, current = (document["native_analysis"]["flutter_analysis"] for document in (structural, enabled))
+assert legacy.pop("semantic_analysis")["status"] == "disabled"
+semantic = current.pop("semantic_analysis")
+assert legacy == current
+assert semantic["status"] == "completed-with-partial-coverage"
+assert semantic["coverage"] == "partial-normal-flow" and semantic["schema_version"] == 1
+private_path = work / "private-semantic.json"
+assert private_path.stat().st_mode & 0o777 == 0o600
+assert not any((work / "tmp").iterdir())
+reference, fresh = read(prior), read(private_path)
+assert reference["sa5"] == fresh["sa5"] and reference["sa4"] == fresh["sa4"]
+trial = fresh["sa5"]
+for field, value in semantic["function_coverage"].items():
+    assert value == trial[field], field
+for field, value in semantic["arm64_cfg"].items():
+    assert value == fresh["sa4"]["counts"][field], field
+assert semantic["detector"]["call_dispositions"] == trial["calls"]
+assert semantic["detector"]["observation_count"] == trial["calls"]["evidence-supported-observation"]
+assert semantic["budget"]["known_bytes_read"] <= semantic["budget"]["granted_read_bytes"]
+for line in semantic_report_lines(semantic):
+    assert line in txt and f"<li>{escape(line)}</li>" in html
+encoded = json.dumps(semantic)
+assert str(work) not in encoded and str(work) not in "\n".join(semantic_report_lines(semantic))
+assert not any(key in encoded for key in ('"register_values"', '"sa3_objects"', '"bytes":', '"caller"'))
+print("SA6_RULES=43")
+print("SA6_COVERAGE", semantic["function_coverage"])
+print("SA6_RESOURCES", semantic["budget"], "duration_seconds", semantic["duration_seconds"])
+print("SA6_OBSERVATIONS", semantic["detector"]["observation_count"])
+print("SA6_PRODUCTION_ACCEPTANCE=PASS")
+PY
+```
+
 ## SA-5 private semantic security detection
 
 The approved starting point is `e3a43d0`. Independent SA-4 acceptance matched the authorized ELF with 50 focused Kali passes and 1,521 passes plus three skips in full discovery. The operator observed 22,932 eligible Functions, 538 analyzed, 535 partial, and 512 sampled ranges. The sample yielded 27,539 decoded words, 6,953 blocks (5,635 reachable), 9,095 edges and 2,357 calls. Calls comprised 797 resolved entries, 917 runtime stubs, 12 shared entries, 400 unmapped executable targets and 231 unresolved indirect calls. SA-4 recorded 520 cross-references, 22,963 flow steps and 12,707 unsupported IR words. These are baseline SA-4 counts.
@@ -509,7 +639,7 @@ Reviewed public project sources and repository state in November 2026. None of t
 3. **SA-3 — Functions, Code, pool, ARM64.** Follow slot -> Function -> code index -> table entry, join Code owner and pool slot kind, cross-check checked/unchecked aliases and candidate intervals. Disassemble verified aligned instruction spans via the approved adapter. Fixtures cover no owner, shared payloads, stubs, trampolines, padding, deferred and unknown code targets, unrooted strings and constant payloads mixed with RX. Compare exact file offsets and branch destinations with a separate decoder on selected ranges.
 4. **SA-4 — references and call graph.** Add basic blocks and verified direct BL, separately label B (including tail jumps), and indirect BLR and dispatch as unresolved unless a bounded def-use proof identifies the target. Resolve PP-relative constants with the pinned compiler layout. Keep FFI, channel, engine and native targets as boundary edges. Model all candidate targets explicitly, with allowlisted uncertainty reasons. Test veneers, loops, callbacks, misaligned targets, unreachable blocks and graph truncation.
 5. **SA-5 — private detector trial.** Use the bounded SA-4 IR and graph. Verify a modeled reachable direct call to the typed SDK identity for non-cryptographic randomness, retaining argument and downstream use as unproven. Measure false positives, false negatives and reproducibility before any registry change.
-6. **SA-6 — production decision.** Define a new opt-in coverage and evidence contract, then wire in only independently verified observations under separate resource accounting where evidence survives cleanup. Preserve existing 43 rules, scoring, text search, DEX, RC-1 and FL-6. Use stable new detector identifiers subject to review. Accept only after Kali comparison with production opt-in off/on, per-ABI coverage and performance, failure isolation and privacy across JSON/TXT/HTML. Do not make the experimental analyzer a default dependency.
+6. **SA-6 — opt-in production integration.** Promote the validated pipeline and expose scoped observations through a separate additive report contract. Preserve the 43 rules, scoring, text search, DEX, RC-1 and FL-6. Final acceptance depends on the manual Kali comparison of default, structural and semantic modes, including coverage, performance, failure isolation and privacy across JSON/TXT/HTML. Capstone remains optional.
 
 ### Evidence and limits
 

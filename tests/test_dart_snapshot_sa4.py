@@ -9,7 +9,9 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from ramo.core.workspace import temporary_scan_workspace
-from ramo.tests import compare_dart_snapshot_sa4 as oracle, dart_snapshot_sa4_flow as flow
+from ramo.native.dart_semantic import graphs
+from ramo.tests import compare_dart_snapshot_sa4 as oracle
+from ramo.native.dart_semantic import flow as flow
 from ramo.tests import evaluate_dart_snapshot_sa0 as sa0, evaluate_dart_snapshot_sa1 as sa1
 from ramo.tests import evaluate_dart_snapshot_sa2 as sa2, evaluate_dart_snapshot_sa3 as sa3
 from ramo.tests import evaluate_dart_snapshot_sa4 as sa4, evaluate_flutter_aot_fl5 as fl5
@@ -130,7 +132,7 @@ class DartSnapshotSa4Tests(NativeProductionFixture):
 
     def test_selection_spreads_and_collapses_aliases(self):
         rows = [("isolate-data", {"table_row": ref, "attributed_functions": [ref]}) for ref in range(1, 11)]
-        with patch.object(sa4, "_RANGE_COUNT", 3):
+        with patch.object(graphs, "_RANGE_COUNT", 3):
             self.assertEqual([r["table_row"] for _, r in sa4._select(rows, ())], [1, 5, 10])
             with self.assertRaisesRegex(sa4.GraphError, "sa4-selection-budget"):
                 sa4._select(rows, [("isolate-data", 1)] * 4)
@@ -139,7 +141,7 @@ class DartSnapshotSa4Tests(NativeProductionFixture):
         self.assertEqual(len(selected["sa4"]["graphs"]), 1)
         with self.assertRaisesRegex(sa4.GraphError, "sa4-selection-not-attributed"):
             self.evaluate(apk, selections=(("isolate-data", 16),))
-        with patch.object(sa4, "_RANGE_BYTES", 8):
+        with patch.object(graphs, "_RANGE_BYTES", 8):
             analysis = self.evaluate(apk)["sa4"]
             sampled = analysis["graphs"][0]
             self.assertIn("sample-truncated", sampled["issues"])

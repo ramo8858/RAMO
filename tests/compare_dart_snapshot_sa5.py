@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 
 from ramo.tests import compare_dart_snapshot_sa3 as sa3, compare_dart_snapshot_sa4 as sa4
-from ramo.tests import dart_snapshot_sa5_policy as policy
+from ramo.native.dart_semantic import contract as policy
 
 
 _require = sa4._require

@@ -1,6 +1,6 @@
 """Additional source-pinned fills for the private SA-3 reader."""
 
-from ramo.tests import evaluate_dart_snapshot_sa2 as sa2
+from ramo.native.dart_semantic import objects as sa2
 
 
 _POOL_LIMIT = 131_072

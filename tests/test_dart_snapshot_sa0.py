@@ -10,6 +10,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from ramo.core.workspace import temporary_scan_workspace
+from ramo.native.dart_semantic import prefix
 from ramo.native.materialization import NativeMaterializationError, materialize_native_payload
 from ramo.native.models import DEFAULT_ELF_PARSER_POLICY
 from ramo.native.reader import BoundedFileReader, ElfReaderError
@@ -170,7 +171,7 @@ class DartSnapshotPrefixTests(NativeProductionFixture):
             ("temporary_scan_workspace", fail_workspace, "sa0-io-or-cleanup-failed"),
         ):
             with self.subTest(name=name), patch.object(sa0, "temporary_scan_workspace", side_effect=self.workspace):
-                target = patch.object(sa0, name, side_effect=substitute)
+                target = patch.object(prefix if name == "_inspect_prefix" else sa0, name, side_effect=substitute)
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with target, patch.object(sa0.sys, "platform", "linux"), redirect_stdout(stdout), redirect_stderr(stderr):
                     self.assertEqual(sa0.main([str(apk)]), 1)

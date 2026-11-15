@@ -10,7 +10,9 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 from ramo.core.workspace import temporary_scan_workspace
-from ramo.tests import compare_dart_snapshot_sa5 as independent, dart_snapshot_sa5_policy as policy
+from ramo.native.dart_semantic import graphs
+from ramo.tests import compare_dart_snapshot_sa5 as independent
+from ramo.native.dart_semantic import contract as policy
 from ramo.tests import evaluate_dart_snapshot_sa0 as sa0, evaluate_dart_snapshot_sa1 as sa1
 from ramo.tests import evaluate_dart_snapshot_sa2 as sa2, evaluate_dart_snapshot_sa3 as sa3
 from ramo.tests import evaluate_dart_snapshot_sa4 as sa4, evaluate_dart_snapshot_sa5 as sa5
@@ -130,11 +132,11 @@ class DartSnapshotSa5Tests(NativeProductionFixture):
         self.assertEqual(call["register_values"]["x0"]["kind"], "conflicting")
         finding, = report["sa5"]["observations"]
         self.assertEqual(finding["value_provenance"]["arguments"], "unproven")
-        with patch.object(sa4, "_RANGE_BYTES", 8):
+        with patch.object(graphs, "_RANGE_BYTES", 8):
             incomplete = self.evaluate(mode="conflict")["sa5"]
         self.assertEqual(incomplete["observations"], [])
         self.assertGreater(incomplete["partially_analyzed_functions"], 0)
-        with patch.object(sa4, "_RANGE_BYTES", 4):
+        with patch.object(graphs, "_RANGE_BYTES", 4):
             self.assertEqual(len(self.evaluate()["sa5"]["observations"]), 1)
         tentative = self.evaluate(mode="unmodeled-effect")["sa5"]
         self.assertEqual(tentative["observations"], [])
@@ -166,7 +168,7 @@ class DartSnapshotSa5Tests(NativeProductionFixture):
         self.assertEqual(capped["observations"], observations[:1])
         self.assertEqual(capped["withheld_observations"], 1)
         self.assertEqual(capped["calls"][policy.OBSERVATION], 2)
-        with patch.object(sa4, "_RANGE_COUNT", 1):
+        with patch.object(graphs, "_RANGE_COUNT", 1):
             trial = self.evaluate()["sa5"]
         self.assertEqual((trial["eligible_functions"], trial["selected_functions"], trial["unexamined_functions"]), (2, 1, 1))
         self.assertEqual(trial["observations"], [])

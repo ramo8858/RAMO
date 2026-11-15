@@ -285,8 +285,10 @@ def scan_apk(
     workspace_parent: Optional[Path] = None,
     runtime_containment: Optional[RuntimeContainmentBackend] = None,
     flutter: bool = False,
+    flutter_semantic: bool = False,
     flutter_engine_references: FlutterEngineReferences | None = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
+    flutter = flutter or flutter_semantic
     if flutter_engine_references is not None and not flutter:
         raise ValueError("Flutter engine references require enabled Flutter analysis.")
     original_apk_path = Path(apk_path).expanduser()
@@ -337,6 +339,8 @@ def scan_apk(
                 "flutter_engine_options": FlutterEngineIdentityOptions(flutter_engine_references),
                 "flutter_aot": True,
             } if flutter else {}
+            if flutter_semantic:
+                flutter_options["flutter_semantic"] = True
             native_scan_analysis = analyze_authoritative_native(
                 authoritative_apk,
                 preflight.native_inventory,

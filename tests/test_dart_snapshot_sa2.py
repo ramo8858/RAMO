@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from ramo.core.workspace import temporary_scan_workspace
 from ramo.native.models import DEFAULT_ELF_PARSER_POLICY
+from ramo.native.dart_semantic import objects
 from ramo.tests import compare_dart_snapshot_sa2 as oracle
 from ramo.tests import evaluate_dart_snapshot_sa0 as sa0, evaluate_dart_snapshot_sa1 as sa1, evaluate_dart_snapshot_sa2 as sa2
 from ramo.tests import evaluate_flutter_aot_fl5 as fl5
@@ -136,9 +137,9 @@ class DartSnapshotSa2Tests(NativeProductionFixture):
         limit = overhead + 2
         with self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-read-budget"):
             self.evaluate(data, elf_policy=replace(DEFAULT_ELF_PARSER_POLICY, max_total_read_bytes=limit, max_single_read=limit))
-        with patch.object(sa2, "_STRING_LIMIT", 1), self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-string-budget"):
+        with patch.object(objects, "_STRING_LIMIT", 1), self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-string-budget"):
             self.evaluate(data)
-        with patch.object(sa2, "_EDGE_LIMIT", 1), self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-reference-budget"):
+        with patch.object(objects, "_EDGE_LIMIT", 1), self.assertRaisesRegex(sa2.ObjectRecoveryError, "sa2-reference-budget"):
             self.evaluate(data)
         with self.assertRaisesRegex(sa0.SnapshotPrefixError, "sa0-profile-unsupported"):
             self.evaluate(candidate(features=_features(b"arm64 no-compressed")))

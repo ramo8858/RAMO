@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+from ramo.native.dart_semantic import analysis as dart_semantic
 from ramo.native.elf import parse_elf, parse_elf_fd
 from ramo.native.flutter import (
     LIBAPP_BASENAME,
@@ -180,6 +181,7 @@ def analyze_authoritative_native(
     flutter_evidence_policy: FlutterEvidencePolicy | None = None,
     flutter_engine_options: FlutterEngineIdentityOptions | None = None,
     flutter_aot: bool = False,
+    flutter_semantic: bool = False,
 ) -> AuthoritativeNativeScanAnalysis:
     """Analyze an accepted inventory against the private preflight snapshot."""
 
@@ -195,6 +197,9 @@ def analyze_authoritative_native(
     engine_bytes_read = 0
     aot_binaries: list[DartAotProbeResult] = []
     aot_bytes_read = 0
+    semantic_result = None
+    semantic_read_reservation = 0
+    flutter_aot = flutter_aot or flutter_semantic
     parser_invocations = 0
     total_elf_bytes_read = 0
     size_limit = min(NATIVE_MATERIALIZATION_MAX_UNCOMPRESSED_BYTES, elf_policy.max_file_size)
@@ -220,7 +225,10 @@ def analyze_authoritative_native(
     ) if engine_hashing else 0
     for entry, location in zip(entries, locations, strict=True):
         remaining = (policy.max_total_elf_read_bytes - total_elf_bytes_read - flutter_bytes_read
-                     - engine_bytes_read - aot_bytes_read)
+                     - engine_bytes_read - aot_bytes_read - semantic_read_reservation)
+        semantic_candidate = (
+            flutter_semantic and inventory.complete and entry.logical_path == dart_semantic.SUPPORTED_PATH
+        )
         flutter_abi = None
         engine_abi = None
         aot_unavailable = None
@@ -332,6 +340,22 @@ def analyze_authoritative_native(
                             ),
                         )
                         aot_bytes_read += aot_result.bytes_read
+                        if semantic_candidate:
+                            # Retain the full existing structural batch allowance for later binaries.
+                            room = min(
+                                native_slack - current_app_bytes - reserved_app_bytes - reserved_engine_bytes
+                                - aot_result.bytes_read - (_MAX_BATCH_READ_BYTES - aot_bytes_read),
+                                elf_policy.max_total_read_bytes - parse_result.bytes_read
+                                - current_app_bytes - aot_result.bytes_read,
+                            )
+                            semantic_result = dart_semantic.inspect_semantics(
+                                payload, aot_result, stamp=stamp, elf_policy=elf_policy, remaining=room,
+                            )
+                            # Failed attempts can have unreported reads. Charge their full grant.
+                            semantic_read_reservation = (
+                                semantic_result.bytes_read if semantic_result.bytes_read is not None
+                                else semantic_result.read_budget_bytes
+                            )
             except NativeMaterializationError as exc:
                 # Exit can fail after a valid parser result. Keep its bytes charged.
                 reason = exc.reason_code
@@ -361,6 +385,19 @@ def analyze_authoritative_native(
                 )
             if aot_result is not None:
                 aot_binaries.append(aot_result)
+        if semantic_candidate and reason is not None:
+            budget_limited = reason.endswith(("-budget", "-limit", "-oversized"))
+            semantic_reason = "semantic-native-budget" if budget_limited else "semantic-materialization-failed"
+            if reason == "native-materialization-cleanup-failed":
+                semantic_reason = "semantic-materialization-cleanup-failed"
+            prior = semantic_result
+            semantic_result = dart_semantic.SemanticAnalysis(
+                dart_semantic.SemanticStatus.INCOMPLETE if budget_limited else dart_semantic.SemanticStatus.FAILED,
+                semantic_reason,
+                physical_ordinal=entry.identity.physical_index, budget_status="limited" if budget_limited else "not-assessed",
+                read_budget_bytes=prior.read_budget_bytes if prior is not None else 0,
+                bytes_read=prior.bytes_read if prior is not None else None,
+            )
 
         hardening = (
             evaluate_elf_hardening(parse_result)
@@ -369,6 +406,12 @@ def analyze_authoritative_native(
         )
         binaries.append(AuthoritativeNativeBinaryAnalysis(entry, parse_result, hardening, reason))
 
+    if flutter_semantic and semantic_result is None:
+        semantic_result = (
+            dart_semantic.SemanticAnalysis(dart_semantic.SemanticStatus.INCOMPLETE, "semantic-native-inventory-incomplete")
+            if not inventory.complete else
+            dart_semantic.SemanticAnalysis(dart_semantic.SemanticStatus.UNSUPPORTED, "semantic-no-arm64-libapp")
+        )
     return AuthoritativeNativeScanAnalysis(
         binaries=tuple(binaries),
         flutter_packaging=identify_flutter_packaging(inventory),
@@ -383,4 +426,5 @@ def analyze_authoritative_native(
         ),
         flutter_aot=(DartAotProbeBatch(tuple(aot_binaries), inventory.complete, total_elf_bytes_read, aot_bytes_read)
                      if flutter_aot else None),
+        flutter_semantic=semantic_result,
     )

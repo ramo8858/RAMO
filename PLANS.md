@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-6: opt-in production Flutter semantic analysis
+
+- Start from clean `71a4bb600436ab20e6d9e6db9faf7ab3dbcfe376`. The operator independently accepted SA-5 on Kali with 11 focused passes, 1,531 full passes and four skips, a matching comparator and zero observations from partial analysis of 559 of 22,932 eligible Functions.
+- Promote the pinned SA-0 to SA-5 parsing and evidence pipeline into Native modules. Keep private evaluator entry points, fixtures and independent verification. Use the already materialized, exact ARM64 `libapp.so` descriptor and the verified structural envelope. Charge semantic reads against existing Native slack after reserving existing Native and Flutter work. Recheck the descriptor and discard provisional results on materialization or workspace failure.
+- Add `--flutter-semantic` as an opt-in that implies `--flutter`. Resolve the optional pinned Capstone backend only on a supported candidate. Publish versioned counters, bounded informational observations, and explicit status and failure codes under the Flutter report. Preserve the existing 43 rules, scoring, resource extraction guard and default behavior.
+- Verify reporting, failure isolation, privacy, default parity and the accepted research ledgers with synthetic and regression tests. Document exact Kali production acceptance and keep its logs and reports on Kali. Deliver an unstaged LF patch and await independent Kali acceptance before closure.
+- The positive synthetic scan materialized and parsed each ELF once. It analyzed two Functions and 15 decoded words and reported one informational observation in JSON, HTML and TXT. Resource case aliases still blocked both extraction tools. Tests exercised missing and incompatible Capstone, unsupported and malformed inputs, budget isolation, descriptor mutation, cleanup, and projection failure. The same synthetic APK produced byte-identical SA-0 through SA-5 JSON against the approved baseline.
+- Windows Python 3.14.6 passed compileall, 409 focused and targeted cases with 27 skips, and 1,508 full-discovery cases with 39 skips. Bash and embedded Python syntax checks passed for the documented Kali commands. Independent production acceptance, approved Capstone execution on Kali and real time/RSS measurements are pending. Use the [Kali acceptance commands](docs/DART_AOT_SEMANTICS.md#sa-6-kali-final-acceptance).
+
 ## SA-5: private Dart AOT semantic security detection
 
 - Start from clean `e3a43d0e2ba073303239cc0590d34c311fdc9358`. Reuse the SA-0 descriptor transaction, SA-3 typed identities and SA-4 control flow, with a bounded metadata-priority sample and representative remainder.

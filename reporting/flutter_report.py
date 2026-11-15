@@ -9,6 +9,7 @@ from ramo.core.ingestion import FlutterAssetInventory
 from ramo.native.flutter import LIBAPP_BASENAME, LIBFLUTTER_BASENAME, _ANDROID_ELF_ABIS
 from ramo.native.flutter_aot_compat import DartAotProbeBatch, DartAotStatus
 from ramo.native.models import AuthoritativeNativeScanAnalysis, FlutterPackagingState, NativeArchiveIdentity
+from ramo.reporting.flutter_semantic_report import build_semantic_report, semantic_report_lines
 from ramo.rules.flutter import review_flutter_indicators
 
 
@@ -123,7 +124,7 @@ def build_flutter_report(
 ) -> FlutterReport | None:
     """Build the optional versioned section without raw strings or asset names."""
     packaging = analysis.flutter_packaging
-    if not has_flutter_scope(assets, analysis):
+    if not has_flutter_scope(assets, analysis) and analysis.flutter_semantic is None:
         return None
 
     evidence = analysis.flutter_evidence
@@ -227,6 +228,7 @@ def build_flutter_report(
         aot = _dart_aot_report(analysis.flutter_aot)
         report["dart_aot"] = aot
         report["budget_reasons"] = sorted(budget_reasons | (set(aot["reason_codes"]) & _BUDGET_REASONS))
+    report["semantic_analysis"] = build_semantic_report(analysis.flutter_semantic)
     return report
 
 
@@ -314,4 +316,6 @@ def flutter_report_lines(report: FlutterReport) -> list[str]:
         lines.append(f"Engine rows omitted from this report: {engine['binaries_omitted']}")
     if "dart_aot" in report:
         lines.extend(_dart_aot_lines(report["dart_aot"]))
+    if "semantic_analysis" in report:
+        lines.extend(semantic_report_lines(report["semantic_analysis"]))
     return lines

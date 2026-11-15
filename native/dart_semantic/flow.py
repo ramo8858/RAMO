@@ -3,7 +3,7 @@
 from collections import deque
 from dataclasses import dataclass
 
-from ramo.tests.dart_snapshot_sa3_arm64 import witness
+from ramo.native.dart_semantic.arm64 import witness
 
 
 _TRANSFERS = frozenset({"direct-call", "direct-branch", "conditional-branch", "indirect-call",
