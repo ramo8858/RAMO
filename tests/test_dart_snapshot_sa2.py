@@ -143,6 +143,67 @@ class DartSnapshotSa2Tests(NativeProductionFixture):
         with self.assertRaisesRegex(sa0.SnapshotPrefixError, "sa0-profile-unsupported"):
             self.evaluate(candidate(features=_features(b"arm64 no-compressed")))
 
+    def test_array_length_and_stream_failures_precede_reference_budget(self):
+        for cid in (17, 47, 90, 91):
+            fixed_refs = int(cid != 17)
+            scalars = b"\xc0\x80" if cid == 47 else b""
+            cases = (
+                (1, _stream(2), "sa2-array-length-mismatch", 0, 2 + fixed_refs),
+                (1, b"\x00" * 5, "sa2-array-length-invalid", 0, "unknown"),
+                (1, b"\x01", "sa2-reference-stream-truncated", 0, "unknown"),
+                (1 << 28, _stream(1 << 28), "sa2-array-length-invalid", 0, (1 << 28) + fixed_refs),
+                (1, _stream(1) + scalars + b"\x81" * fixed_refs,
+                 "sa2-reference-stream-truncated", 1 + len(scalars), 1 + fixed_refs),
+                (1, _stream(1) + scalars + b"\x81" * (1 + fixed_refs),
+                 "sa2-reference-budget", 1 + len(scalars), 1 + fixed_refs),
+            )
+            if cid == 47:
+                cases += ((1, _stream(1) + b"\xc0", "sa2-reference-stream-truncated", 1, 2),)
+            for allocated, wire, reason, offset, requested in cases:
+                with (self.subTest(cid=cid, reason=reason),
+                      sa2.BoundedFileReader(io.BytesIO(wire), file_size=len(wire),
+                                           policy=DEFAULT_ELF_PARSER_POLICY) as reader):
+                    state = sa2._Snapshot("vm-data", 2, 4, 0, edges=10, reference_limit=10)
+                    allocation = sa2._Allocation(cid, 3, 1, 0, entries=[(0, allocated)])
+                    cursor = sa2._Cursor(reader, 0, len(wire))
+                    with self.assertRaises(sa2.ObjectRecoveryError) as raised:
+                        sa2._fill(cursor, allocation, 0, state)
+                    self.assertEqual(str(raised.exception), f"{reason} role=vm-data cid={cid} file_offset={offset} "
+                                     f"consumed_references=10 requested_references={requested} reference_limit=10 "
+                                     f"budget_scope=stream remaining_stream_bytes={len(wire) - offset}")
+                    self.assertEqual(state.edges, 10)
+
+    def test_array_references_respect_inclusive_limit_and_validate_every_id(self):
+        state = sa2._Snapshot("isolate-data", 2, 4, 0)
+        self.assertEqual(state.reference_limit, 524_288)
+        for last_id, expected in ((3, None), (5, "sa2-reference-invalid")):
+            data = _stream(1) + bytes([0x81, 0x80 + last_id, 0x81])
+            with sa2.BoundedFileReader(io.BytesIO(data), file_size=len(data), policy=DEFAULT_ELF_PARSER_POLICY) as reader:
+                state.edges = state.reference_limit - 2
+                cursor = sa2._Cursor(reader, 0, len(data))
+                allocation = sa2._Allocation(90, 3, 1, 0, entries=[(0, 1)])
+                if expected:
+                    with self.assertRaisesRegex(sa2.ObjectRecoveryError, expected):
+                        sa2._fill(cursor, allocation, 0, state)
+                    continue
+                record = sa2._fill(cursor, allocation, 0, state)
+                self.assertEqual([edge["reference_id"] for edge in record["references"]], [1, 3])
+                self.assertEqual(state.edges, 524_288)
+                with self.assertRaisesRegex(sa2.ObjectRecoveryError,
+                                            "sa2-reference-budget .*consumed_references=524288 requested_references=1"):
+                    sa2._references(cursor, ("next",), state, cid=90)
+                self.assertEqual(cursor.offset, 3)
+
+    def test_truncated_multibyte_reference_reports_its_start(self):
+        data = b"\x81\x01"
+        with sa2.BoundedFileReader(io.BytesIO(data), file_size=len(data), policy=DEFAULT_ELF_PARSER_POLICY) as reader:
+            state = sa2._Snapshot("vm-data", 2, 130, 0)
+            cursor = sa2._Cursor(reader, 0, len(data))
+            with self.assertRaisesRegex(sa2.ObjectRecoveryError,
+                                       "sa2-reference-stream-truncated role=vm-data cid=17 file_offset=1 "
+                                       "consumed_references=1 requested_references=1 reference_limit=524288"):
+                sa2._references(cursor, range(2), state, cid=17)
+
     def test_reference_codec_uses_high_groups_first_across_read_blocks(self):
         values = (1, 127, 128, 16384, (1 << 28) - 1)
         raw = bytes.fromhex("81 ff 01 80 01 00 80 7f 7f 7f ff")

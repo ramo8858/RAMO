@@ -40,8 +40,8 @@ def _signed(value: int) -> bytes:
     return bytes([*groups, value + 192])
 
 
-def _verify_records(elf, current: dict, sa1: dict) -> None:
-    recovery = current["sa2"]
+def _verify_records(elf, current: dict, sa1: dict, *, key: str = "sa2") -> None:
+    recovery = current[key]
     streams = recovery["streams"]
     baseline._require(0 < recovery["bytes_read"] <= 16 << 20 and len(streams) == 2)
     known = {stream["role"]: {record["reference_id"] for record in stream["records"]} for stream in streams}
@@ -91,7 +91,8 @@ def _verify_records(elf, current: dict, sa1: dict) -> None:
             if cid == 61:
                 baseline._require(record["fill_offset"] is None and record["fill_size_bytes"] == 0)
             else:
-                baseline._require(record["fill_offset"] == cursor and record["fill_size_bytes"] > 0)
+                minimum = 0 if key == "sa3_objects" and record["object_type"] == "Instance" else 1
+                baseline._require(record["fill_offset"] == cursor and record["fill_size_bytes"] >= minimum)
             edge_end = cursor
             cursor += record["fill_size_bytes"]
             baseline._require(cursor <= end)

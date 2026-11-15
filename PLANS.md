@@ -2,6 +2,26 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SA-3-R1: reference budget and diagnostics
+
+- Continue the unstaged SA-3 work at `48e24104bfeb1522c776b86f335f1ddbabd10497`. The operator's original SA-3 Kali run passed compile and Git whitespace, with 33 focused passes plus one skip and 1,506 full-suite passes plus two skips. The authorized APK stopped at `sa2-reference-budget`.
+- Separate malformed lengths, insufficient reference bytes and true budget exhaustion. Keep bounded symbolic diagnostics with stream role, CID, ELF offset and reference counts.
+- Add a separate SA-3 budget, retain the SA-2 default and all other resource ceilings, and document memory and ledger tradeoffs. Verify exact boundaries, descriptor and cleanup behavior, and the full Windows regression. The operator will rerun real-artifact acceptance on Kali.
+- Reference checks now separate divergent or impossible array lengths, insufficient stream bytes, and true quota exhaustion. Array checks include fixed references before committing a read group. Diagnostics only include a reason, role, CID, ELF offset and counts. SA-3 uses 1,048,576 references per stream plus 1,310,720 per artifact. SA-2 keeps 524,288 per stream, and its successful synthetic ledger matched `48e2410` exactly.
+- An isolated Windows allocation probe estimated 471 MiB for reference objects alone at the SA-3 artifact ceiling. The existing 16 MiB snapshot read cap, the 256 MiB ledger cap and the separate Instance and pool ceilings remain in force. [SA-3-R1 acceptance and measurements](docs/DART_AOT_SEMANTICS.md#sa-3-r1-reference-limits-and-diagnostics).
+- Windows Python 3.14.6 passed compileall, 38 focused tests with one skip, full discovery with 1,477 passes and 36 skips, and Git whitespace. The Kali command blocks passed Bash syntax checks and the embedded summary passed Python compilation. The authorized APK result and real peak memory remain pending Kali.
+
+## SA-3: private Dart AOT function and ARM64 recovery
+
+- Start with clean `main` at `48e24104bfeb1522c776b86f335f1ddbabd10497`. Reuse the SA-0 descriptor transaction, the SA-1 table reader and the SA-2 allocation/fill parser. Keep SA-2's default evidence compatible with its accepted Kali ledger.
+- Extend the private reader with source-pinned Closure and narrowly supported fills. Validate Function code indices and Code ownership against retained table rows, then read only bounded executable intervals on the verified descriptor.
+- Add an optional, operator-provisioned Capstone adapter, a bounded instruction witness and an independent comparison against the original ELF and prior ledgers. Keep raw content in Kali and preserve production behavior.
+- Run focused, targeted and full regressions on Windows. Give exact manual Kali acceptance and optional dependency commands, then verify the unstaged patch against the approved baseline.
+- Operator-supplied SA-2 Kali acceptance covered 1,495 tests (one skipped), 122,275 object records, 25,092 Functions, 25,738 Code records, 31,786 strings and 1,783,976 additional reads. The Isolate fill stop at CID 57, ELF offset 1,765,905, was the accepted baseline.
+- SA-3 reads the six ordered Closure references and keeps existing SA-2 output compatible. It adds typed Class and Library owner resolution, ObjectPool storage and reset behavior, and source-backed Function index to Code and executable table joins. Unsupported fills still stop at their exact boundary, and speculative PP associations remain unresolved.
+- The synthetic APK recovered 19 objects and six Function records, including five resolved names, one owned and one shared function attributed to the same retained row. Two intervals yielded 44 executable bytes, 11 words and eight instruction-class witnesses. The independent comparator matched the original bytes and rejected modified Code, pool or instruction evidence. Real-artifact acceptance and timing are pending Kali. Capstone 5.0.6 and external objdump were unavailable for execution on Windows; their invocation is explicit and optional. [Kali acceptance](docs/DART_AOT_SEMANTICS.md#sa-3-private-function-code-and-arm64-analysis).
+- Windows Python 3.14.6: compileall, 34 focused cases (1 skipped), 814 targeted regression cases (35 skipped), full discovery of 1,508 cases (36 skipped), and Git whitespace passed. Bash syntax checks passed for the four Kali command blocks and Python compilation passed for the embedded summary script.
+
 ## SA-2: private Dart AOT object recovery
 
 - Start at `3316d4ad751cb12b12979912f6d0676807551aec` with a clean index and working tree. Operator-supplied SA-1 Kali acceptance matched both instruction tables and first allocation records with 865,121 additional read bytes and 1,486 passes, one skip.

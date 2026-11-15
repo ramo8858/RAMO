@@ -87,7 +87,7 @@ def _validate_stack_map_frames(payload: bytes, rows_end: int, referenced: set[in
 
 
 def _instruction_table(reader: BoundedFileReader, prefix: sa0._ClusterPrefix,
-                       data: DartAotImage, text: DartAotImage) -> dict:
+                       data: DartAotImage, text: DartAotImage, *, pcs: list[int] | None = None) -> dict:
     text_start, text_end = _text_payload(reader, text)
     length, relative = prefix.declared_code_table_length, prefix.code_table_data_image_offset
     result = {"role": prefix.role, "declared_code_table_length": length, "row_count": 0,
@@ -135,6 +135,8 @@ def _instruction_table(reader: BoundedFileReader, prefix: sa0._ClusterPrefix,
         if first_pc is None:
             first_pc = pc
         previous_pc = pc
+        if pcs is not None:
+            pcs.append(pc)
         map_offsets.add(stack_map)
 
     unique_maps = len(map_offsets)

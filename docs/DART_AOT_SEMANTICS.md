@@ -1,5 +1,123 @@
 # Dart AOT semantic analysis
 
+## SA-3 private Function, Code and ARM64 analysis
+
+The approved SA-2 Kali ledger recorded 122,275 objects, 25,092 Function objects, 25,738 Code objects and 31,786 strings. The reference totals were 68,413 resolved and 212,997 unresolved. Allocation spans were 7 for VM and 698 for Isolate. Isolate fill recovery stopped at CID 57, ELF offset 1,765,905. The comparator matched and SA-2 consumed 1,783,976 additional bytes. SA-3 recomputes its evidence from the same verified descriptor and compares it with that prior ledger. These SA-2 counters are baseline observations.
+
+- **Additional fills.** Dart CID 57 is Closure. Its allocation writes a count followed by consecutive reference assignment. Full AOT writes six references in order: instantiator type arguments, function type arguments, delayed type arguments, Function, context and hash. The cached entry point is set after loading and is absent from the fill. SA-3 adds the pinned PatchClass, TypeParameters, ClosureData, FfiTrampolineData, Field, Script, Library, Namespace, Record, WeakProperty, ConstMap and ConstSet records, and reads bounded Instance bitmaps and words. CodeSourceMap, PcDescriptors and CompressedStackMaps retain opaque length-checked ranges. SA-2's default fill selection and ledger are preserved. [Cluster writer and reader](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L5212-L5294), [Closure fields](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/raw_object.h#L2929-L2984).
+- **Function identity.** Names point to actual recovered String records in the private ledger. A Function owner can resolve directly to Class or through PatchClass. Its Class can resolve to Library and its name and URL strings. A named closure and the SDK's anonymous-closure marker have distinct evidence. Missing names are null. The one-based Code index selects an instruction-table row first. The retained suffix maps by ordinal into Code fills, and higher indices select deferred Code. Zero represents LazyCompile. A discarded row has an executable coordinate and no retained Code reference. Attribution to a retained range requires a Function-typed Code owner in the same stream whose own serialized index agrees. Another Function using that index is shown as a shared association. [Index interpretation](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L1799-L1870), [index writer](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L8056-L8105).
+- **Executable coordinates.** SA-1 validates the table and each PC inside the verified file-backed RX InstructionsSection. SA-3 records image/file/virtual coordinates for the payload and SDK entry variants, including the ARM64 monomorphic offset 8 and polymorphic offset 24 when present. The next row or payload end gives an upper bound. Gaps, alignment, unowned instructions and actual function ends can remain unknown. Only rows explicitly referenced by recovered Functions are sampled, once per stream/row, in row order. [Entry computation](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L9409-L9445), [ARM64 constants](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.h#L5771-L5775).
+- **ObjectPool.** Fill reconciles the length with allocation, decodes slot type and reset behavior, and reads tagged references or signed immediates only when the format requires a payload. Native and runtime reset targets remain symbolic. The fixed ARM64 `ldr Xt, [x27, #offset]` form can yield a candidate slot with a 16-byte header and 8-byte stride. If one pool is recovered in the stream, its ID accompanies the candidate when the slot is in bounds. Root identity and the live PP register value are outside the proof. SA-4 needs data-flow provenance before binding the load to a pool and interpreting it as a call or constant access. [Pool fill](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/app_snapshot.cc#L3182-L3315), [traits](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/compiler/assembler/object_pool_builder.h#L21-L62), [ARM64 pool loads](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/compiler/assembler/assembler_arm64.cc#L439-L461).
+- **Decoder.** By default, a fixed-word witness reports B, BL, conditional branches, BR, BLR, RET, ADR/ADRP, literal loads and narrow PP load candidates. Other words are unclassified. Explicit `--capstone` selects Python and native API bindings compatible with Capstone 5.0.6, enables ARM64 operand detail, and distinguishes the backend's decoded and unknown words. It consumes only the validated four bytes and current address, with no loading or execution of the target ELF. This private optional backend adds no production dependency. The core and bindings use BSD terms. Preserve the distribution notices if redistributing, including applicable third-party notices. [Capstone 5.0.6 bindings](https://github.com/capstone-engine/capstone/blob/5.0.6/bindings/python/capstone/__init__.py), [license](https://github.com/capstone-engine/capstone/blob/5.0.6/LICENSE.TXT).
+
+SA-3 retains the SA-2 byte-read and object-count budgets and adds 65,536 Functions across both streams, up to 131,072 pool entries and 524,288 Instance fields per stream, 256 KiB of executable bytes and 65,536 four-byte decode attempts per artifact, at most 512 bytes per range, and a 256 MiB private ledger. The additional table/read ceiling is 4 MiB plus 256 KiB, subject to available ELF read budget. Count and serialization failures discard the result. Instruction budget exhaustion keeps verified metadata and marks affected ranges explicitly. The CLI opens an exclusive owner-only ledger after the original descriptor and workspace checks pass.
+
+The independent comparator checks prior SA-2 allocation spans and stable object fields, including re-reading verifier bytes from the original ZIP entry. It checks the Closure and ObjectPool wire witnesses, Function and Code field order and serialized index, table-row PCs, the independent ELF program-header mapping, entry variants, raw instruction bytes and representative B/BL targets. General Capstone instruction semantics, complete root reachability, dispatch, multi-instruction PP loads, and source-code recovery are outside this milestone.
+
+### SA-3-R1 reference limits and diagnostics
+
+The original `sa2-reference-budget` could come from the per-reference policy or from a combined array check that used both budget room and remaining stream bytes. The prior real-artifact failure by itself cannot distinguish those causes. The reader now reports `sa2-array-length-mismatch` for divergent allocation and fill lengths and `sa2-array-length-invalid` for invalid encoded lengths or lengths past the pinned compressed-vector bound. It reports `sa2-reference-stream-truncated` if the serialized bytes cannot accommodate the references or a multibyte reference is incomplete. A structurally plausible group whose full reference count exceeds the available quota produces `sa2-reference-budget`. The minimum-byte check does not validate unread payloads. Array, ImmutableArray and TypeArguments count their fixed reference as well as their indexed entries. WeakArray counts its indexed entries only. Every decoded ID still passes the original namespace and range checks. [Compressed array layouts](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.h#L10994-L11011), [TypeArguments layout](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.h#L9084-L9099), [WeakArray layout](https://github.com/dart-lang/sdk/blob/ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04/runtime/vm/object.h#L6728-L6742).
+
+Diagnostics expose the role, CID, ELF file offset, consumed and requested references, effective limit and its scope, and remaining stream bytes. An undecodable length has `requested_references=unknown`. The offset identifies the length, metadata or reference group near the failure, or the start of an incomplete reference. The count is local to that stream. When the scope is `artifact`, the effective stream limit is the artifact limit less the previously decoded VM references. A rejected transaction publishes no private ledger.
+
+SA-2 retains its 524,288 references per stream. SA-3 allows at most 1,048,576 per stream and 1,310,720 across both streams, preventing two full-size streams from being retained together. Tagged Instance fields and serialized ObjectPool references count toward the reference policy and their separate field or slot ceilings. Unboxed fields and non-reference pool entries consume their own ceilings only. The 16 MiB snapshot read and 256 MiB ledger caps still apply independently. On Windows Python 3.14.6, a 65,536-edge allocation probe measured about 376.5 bytes per unresolved reference. Linear extrapolation to the artifact ceiling is about 471 MiB for edge objects alone. A sample named edge was 164 serialized bytes, equivalent to about 205 MiB at that ceiling before other records. These are synthetic estimates. Actual peak memory and ledger size depend on the artifact and can be measured with the commands below.
+
+### Kali acceptance
+
+Set `RAMO_SA3_APK` and `RAMO_SA2_LEDGER`, `RAMO_SA1_LEDGER`, `RAMO_SA0_LEDGER`, `RAMO_FL5B_LEDGER` to the existing private paths supplied for SA-3. Run this block in Bash on Kali and share only the symbolic or numeric summary. All module paths resolve through the existing shared repository. Keep the shell open for the optional checks below.
+
+```bash
+set -eu
+umask 077
+cd /media/sf_RAMO-Work/ramo
+export PYTHONPATH="$(dirname "$PWD")"
+: "${RAMO_SA3_APK:?Set the authorized APK path}"
+: "${RAMO_SA2_LEDGER:?Set the accepted SA-2 JSON path}"
+: "${RAMO_SA1_LEDGER:?Set the accepted SA-1 JSON path}"
+: "${RAMO_SA0_LEDGER:?Set the accepted SA-0 JSON path}"
+: "${RAMO_FL5B_LEDGER:?Set the accepted FL-5B JSON path}"
+work=$(mktemp -d /mnt/ramo-build/sa3-r1.XXXXXX)
+mkdir "$work/tmp"
+export TMPDIR="$work/tmp" PYTHONPYCACHEPREFIX="$work/pycache"
+python3 -m compileall -q .
+python3 -B -m unittest -v ramo.tests.test_dart_snapshot_sa3 ramo.tests.test_dart_snapshot_sa2 ramo.tests.test_dart_snapshot_sa1 ramo.tests.test_dart_snapshot_sa0
+python3 -B -m unittest discover -s tests
+git diff --check
+measure=()
+if test -x /usr/bin/time; then
+    measure=(/usr/bin/time -f 'SA3_R1_EVALUATOR elapsed_seconds=%e max_rss_kib=%M')
+fi
+if "${measure[@]}" python3 -B -m ramo.tests.evaluate_dart_snapshot_sa3 "$RAMO_SA3_APK" --private-ledger "$work/functions.json"; then
+    :
+else
+    status=$?
+    test ! -e "$work/functions.json"
+    test -z "$(find "$work/tmp" -mindepth 1 -print -quit)"
+    printf 'SA3_R1_EVALUATION=BLOCKED exit=%s temp_empty=true ledger_absent=true\n' "$status"
+    exit "$status"
+fi
+python3 -B -m ramo.tests.compare_dart_snapshot_sa3 "$RAMO_SA3_APK" "$work/functions.json" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+python3 -B - "$work/functions.json" <<'PY'
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+ledger = Path(sys.argv[1])
+assert ledger.stat().st_mode & 0o777 == 0o600
+assert 0 < ledger.stat().st_size <= 256 << 20
+assert not any((ledger.parent / "tmp").iterdir())
+report = json.loads(ledger.read_text(encoding="utf-8"))
+run = report["sa3"]
+limits = run["reference_limits"]
+assert limits == {"per_stream": 1_048_576, "per_artifact": 1_310_720}
+counts = [s["resolved_reference_count"] + s["unresolved_reference_count"] for s in report["sa3_objects"]["streams"]]
+assert max(counts) <= limits["per_stream"] and sum(counts) <= limits["per_artifact"]
+print("SA3_R1_VALIDATION_COMMANDS=PASS", "backend", run["backend"], "coverage", run["coverage"],
+      "executable_bytes", run["executable_bytes_read"], "attempted", run["attempted_instructions"],
+      "decoded", run["decoded_instructions"], "temp_empty", True, "ledger_bytes", ledger.stat().st_size,
+      "reference_limits", limits, "total_references", sum(counts))
+for stream, objects in zip(run["streams"], report["sa3_objects"]["streams"], strict=True):
+    functions = stream["functions"]
+    print(stream["role"], "associations", dict(Counter(f["association"] for f in functions)),
+          "names", sum(f["name"] is not None for f in functions),
+          "class_names", sum(f["owner_class_name"] is not None for f in functions),
+          "library_urls", sum(f["library_url"] is not None for f in functions),
+          "ranges", len(stream["ranges"]), "pools", len(stream["pools"]),
+          "references", objects["resolved_reference_count"] + objects["unresolved_reference_count"],
+          "resolved", objects["resolved_reference_count"], "unresolved", objects["unresolved_reference_count"],
+          "fill_status", objects["status"], "blocker", objects["blocker"])
+PY
+```
+
+### Optional Capstone and independent decoder
+
+Check for an already approved Capstone installation with `python3 -B -c 'from importlib.metadata import version; print(version("capstone"))'`. Use the exact build only if approved. Selecting `--capstone` with a missing or incompatible backend fails with a symbolic reason. If the operator approves provisioning, use the following public-wheel-only install command. The virtual environment uses Kali's existing `venv` support. Python 3.9 or newer needs no Capstone runtime Python dependency on the reviewed wheel. An x86_64 Kali VM can decode ARM64 application bytes. [Pinned wheels and metadata](https://pypi.org/pypi/capstone/5.0.6/json).
+
+```bash
+python3 -m venv "$work/capstone-venv"
+cat > "$work/capstone-requirement.txt" <<'EOF'
+capstone==5.0.6 --hash=sha256:0358855773100bb91ae6681fabce7299df83156945ba943f6211061a592c54a6 --hash=sha256:fa7892f0c89455078c18f07d2d309fb07baa53061b8f9a63db1ea00d41a46726
+EOF
+"$work/capstone-venv/bin/python" -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r "$work/capstone-requirement.txt"
+sa3_python="$work/capstone-venv/bin/python"
+```
+
+Set `sa3_python=python3` if the existing installation is the approved one. Run the optional comparison below using an already approved AArch64 GNU objdump if available. The optional comparison feeds at most 16 validated words from the private ledger to a local tool and verifies mnemonic and target address. No application bytes go to the package index.
+
+```bash
+RAMO_SA3_APPROVED_CAPSTONE=1 "$sa3_python" -B -m unittest -v ramo.tests.test_dart_snapshot_sa3
+"$sa3_python" -B -m ramo.tests.evaluate_dart_snapshot_sa3 "$RAMO_SA3_APK" --capstone --private-ledger "$work/functions-capstone.json"
+"$sa3_python" -B -m ramo.tests.compare_dart_snapshot_sa3 "$RAMO_SA3_APK" "$work/functions-capstone.json" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER"
+```
+
+Set `RAMO_SA3_APPROVED_OBJDUMP` to the absolute path of the existing approved `aarch64-linux-gnu-objdump` binary before optionally running:
+
+```bash
+: "${RAMO_SA3_APPROVED_OBJDUMP:?Set the approved AArch64 GNU objdump path}"
+"$sa3_python" -B -m ramo.tests.compare_dart_snapshot_sa3 "$RAMO_SA3_APK" "$work/functions-capstone.json" "$RAMO_SA2_LEDGER" "$RAMO_SA1_LEDGER" "$RAMO_SA0_LEDGER" "$RAMO_FL5B_LEDGER" --approved-objdump "$RAMO_SA3_APPROVED_OBJDUMP"
+```
+
 ## SA-2 private object recovery
 
 SA-2 uses the Dart revision `ae7ca5199a0559db0ae60533e9cedd3ce0d6ab04` and the exact SA-0 compressed-pointer Android ARM64 product-profile gate. It reads both clustered streams on the single verified ELF descriptor and returns the private evidence only after the SA-0 integrity and cleanup transaction. The format identifier remains a compatibility witness and the structural profile retains `CANDIDATE_UNVERIFIED`.

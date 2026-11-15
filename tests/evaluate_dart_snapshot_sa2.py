@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ _READ_LIMIT = 16 * MIB
 _CLUSTER_LIMIT = 4096
 _SLOT_LIMIT = 262_144
 _EDGE_LIMIT = 524_288
+_COMPRESSED_VECTOR_LENGTH_LIMIT = ((1 << 30) - 1) // 4
 _STRING_LIMIT = 4 * MIB
 _STRING_RECORD_LIMIT = 65_536
 _READ_CHUNK = 32 * 1024
@@ -55,6 +57,12 @@ _TYPE_FIELDS = {49: ("arguments",), 50: ("type_parameters", "result_type", "para
 
 class ObjectRecoveryError(ValueError):
     """Symbolic failure from the private snapshot reader."""
+
+
+@dataclass(frozen=True)
+class _ReferencePolicy:
+    per_stream: int
+    per_artifact: int
 
 
 class _Cursor:
@@ -134,6 +142,8 @@ class _Allocation:
     entries: list[tuple[int, int]] = field(default_factory=list)
     main_count: int = 0
     dynamic_count_offset: int | None = None
+    instance_layout: tuple[int, int] | None = None
+    unboxed_fields: int = 0
 
 
 def _canonical_layout(cursor: _Cursor, count: int, *, all_included: bool) -> None:
@@ -161,7 +171,7 @@ def _slots(cursor: _Cursor, count: int, *, signed: bool = False, bits: int = 32)
 
 
 def _allocation(cursor: _Cursor, cid: int, first: int, remaining: int,
-                canonical: bool, role: str) -> _Allocation | None:
+                canonical: bool, role: str, fill_cids: frozenset[int]) -> _Allocation | None:
     if cid not in _ALLOCATIONS and cid < 175 and cid not in _TYPED_DATA:
         return None
     count_offset = cursor.offset
@@ -185,7 +195,7 @@ def _allocation(cursor: _Cursor, cid: int, first: int, remaining: int,
         result.entries = _slots(cursor, count, signed=True, bits=64)
     elif cid in _COUNT_LENGTHS or cid in _TYPED_DATA:
         # Only retain per-object allocation coordinates for supported fills.
-        if cid in _FILL:
+        if cid in fill_cids:
             result.entries = _slots(cursor, count)
         else:
             for _ in range(count):
@@ -194,6 +204,7 @@ def _allocation(cursor: _Cursor, cid: int, first: int, remaining: int,
         next_field, size = cursor.number(signed=True), cursor.number(signed=True)
         if not 2 <= next_field <= size <= (1 << 28):
             raise ObjectRecoveryError("sa2-instance-layout-invalid")
+        result.instance_layout = next_field, size
     if canonical and (cid in _CANONICAL_TRAILER or (cid == 93 and role == "isolate-data")):
         _canonical_layout(cursor, result.count, all_included=cid in {47, 50, 51, 52, 93})
     if result.count == 0 and cid != 18:
@@ -201,13 +212,38 @@ def _allocation(cursor: _Cursor, cid: int, first: int, remaining: int,
     return result
 
 
-def _references(cursor: _Cursor, fields: tuple[str, ...] | range, state: _Snapshot) -> list[dict]:
+def _reference_error(reason: str, cursor: _Cursor, state: _Snapshot, cid: int, requested: int | None, *,
+                     offset: int | None = None) -> ObjectRecoveryError:
+    file_offset = cursor.offset if offset is None else offset
+    request = "unknown" if requested is None else requested
+    return ObjectRecoveryError(
+        f"{reason} role={state.role} cid={cid} file_offset={file_offset} "
+        f"consumed_references={state.edges} requested_references={request} "
+        f"reference_limit={state.reference_limit} budget_scope={state.reference_scope} "
+        f"remaining_stream_bytes={cursor.end - file_offset}"
+    )
+
+
+def _check_references(cursor: _Cursor, state: _Snapshot, cid: int, requested: int) -> None:
+    if requested > cursor.end - cursor.offset:
+        raise _reference_error("sa2-reference-stream-truncated", cursor, state, cid, requested)
+    if requested > state.reference_limit - state.edges:
+        raise _reference_error("sa2-reference-budget", cursor, state, cid, requested)
+
+
+def _references(cursor: _Cursor, fields: tuple[str | int, ...] | range, state: _Snapshot, *, cid: int) -> list[dict]:
+    requested = len(fields)
+    _check_references(cursor, state, cid, requested)
     result = []
-    for name in fields:
-        if state.edges == _EDGE_LIMIT:
-            raise ObjectRecoveryError("sa2-reference-budget")
+    for index, name in enumerate(fields):
         offset = cursor.offset
-        ref = cursor.reference(state.total)
+        try:
+            ref = cursor.reference(state.total)
+        except ObjectRecoveryError as exc:
+            if str(exc) == "sa2-stream-truncated":
+                raise _reference_error("sa2-reference-stream-truncated", cursor, state, cid, requested - index,
+                                       offset=offset) from None
+            raise
         state.edges += 1
         role = "vm-data" if ref <= state.base else state.role
         result.append({"field": name, "file_offset": offset, "reference_id": ref, "target_role": role})
@@ -223,18 +259,27 @@ class _Snapshot:
     edges: int = 0
     string_bytes: int = 0
     strings: int = 0
+    pool_entries: int = 0
+    instance_fields: int = 0
     class_ids: set[int] = field(default_factory=set)
+    reference_limit: int = field(default_factory=lambda: _EDGE_LIMIT, kw_only=True)
+    reference_scope: str = field(default="stream", kw_only=True)
+
+
+def _record(cursor: _Cursor, allocation: _Allocation, index: int, state: _Snapshot, name: str) -> tuple[dict, int | None]:
+    alloc_offset, value = (allocation.entries[index] if index < len(allocation.entries)
+                           else (allocation.dynamic_count_offset or allocation.count_offset, None))
+    record = {"role": state.role, "cluster_cid": allocation.cid, "object_type": name,
+              "reference_id": allocation.first + index, "allocation_offset": alloc_offset,
+              "fill_offset": None if allocation.cid == 61 else cursor.offset, "object_size_bytes": None,
+              "references": []}
+    return record, value
 
 
 def _fill(cursor: _Cursor, allocation: _Allocation, index: int, state: _Snapshot) -> dict:
     cid = allocation.cid
-    alloc_offset, value = (allocation.entries[index] if index < len(allocation.entries)
-                           else (allocation.dynamic_count_offset or allocation.count_offset, None))
     start = cursor.offset
-    record = {"role": state.role, "cluster_cid": cid, "object_type": _NAMES[cid],
-              "reference_id": allocation.first + index, "allocation_offset": alloc_offset,
-              "fill_offset": None if cid == 61 else start, "object_size_bytes": None,
-              "references": []}
+    record, value = _record(cursor, allocation, index, state, _NAMES[cid])
     if cid == 93:
         if value is None or cursor.number() != value:
             raise ObjectRecoveryError("sa2-string-length-mismatch")
@@ -253,21 +298,39 @@ def _fill(cursor: _Cursor, allocation: _Allocation, index: int, state: _Snapshot
                       payload_size_bytes=size, payload_sha256=hashlib.sha256(payload).hexdigest(),
                       value=payload.decode("utf-16-le", "surrogatepass") if wide else payload.decode("latin-1"))
     elif cid in {17, 47, 90, 91}:
-        if value is None or cursor.number() != value:
-            raise ObjectRecoveryError("sa2-array-length-mismatch")
-        if value > min(_EDGE_LIMIT - state.edges, cursor.end - cursor.offset):
-            raise ObjectRecoveryError("sa2-reference-budget")
+        length_offset = cursor.offset
+        try:
+            length = cursor.number()
+        except ObjectRecoveryError as exc:
+            reason = {"sa2-integer-invalid": "sa2-array-length-invalid",
+                      "sa2-stream-truncated": "sa2-reference-stream-truncated"}.get(str(exc))
+            if reason is None:
+                raise
+            raise _reference_error(reason, cursor, state, cid, None, offset=length_offset) from None
+        requested = length + (cid != 17)
+        if length != value:
+            raise _reference_error("sa2-array-length-mismatch", cursor, state, cid, requested, offset=length_offset)
+        if length > _COMPRESSED_VECTOR_LENGTH_LIMIT:
+            raise _reference_error("sa2-array-length-invalid", cursor, state, cid, requested, offset=length_offset)
         if cid == 47:
-            record["hash"] = cursor.number(signed=True)
-            record["nullability"] = cursor.number()
-            record["references"] = _references(cursor, ("instantiations",), state)
-        elif cid != 17:
-            record["references"] = _references(cursor, ("type_arguments",), state)
-        record["references"].extend(_references(cursor, range(value), state))
+            scalars_offset = cursor.offset
+            try:
+                record["hash"] = cursor.number(signed=True)
+                record["nullability"] = cursor.number()
+            except ObjectRecoveryError as exc:
+                if str(exc) == "sa2-stream-truncated":
+                    raise _reference_error("sa2-reference-stream-truncated", cursor, state, cid, requested,
+                                           offset=scalars_offset) from None
+                raise
+        _check_references(cursor, state, cid, requested)
+        if cid != 17:
+            header = "instantiations" if cid == 47 else "type_arguments"
+            record["references"] = _references(cursor, (header,), state, cid=cid)
+        record["references"].extend(_references(cursor, range(length), state, cid=cid))
         if cid != 47:
-            record["object_size_bytes"] = (16 + value * 4 + 15) & -16
+            record["object_size_bytes"] = (16 + length * 4 + 15) & -16
     elif cid in _TYPE_FIELDS:
-        record["references"] = _references(cursor, ("type_test_stub", "hash", *_TYPE_FIELDS[cid]), state)
+        record["references"] = _references(cursor, ("type_test_stub", "hash", *_TYPE_FIELDS[cid]), state, cid=cid)
         if cid == 49:
             record["flags"] = cursor.number()
         elif cid == 52:
@@ -290,15 +353,15 @@ def _fill(cursor: _Cursor, allocation: _Allocation, index: int, state: _Snapshot
         if index < allocation.main_count:
             record["instruction_payload_info"] = cursor.number()
             record["retained_code_index"] = index
-        record["references"] = _references(cursor, _CODE_FIELDS, state)
+        record["references"] = _references(cursor, _CODE_FIELDS, state, cid=cid)
         record["state_bits"] = value
         record["deferred"] = index >= allocation.main_count
     elif cid == 7:
-        record["references"] = _references(cursor, _FUNCTION_FIELDS, state)
+        record["references"] = _references(cursor, _FUNCTION_FIELDS, state, cid=cid)
         record["serialized_code_index"] = cursor.number()
         record["kind_tag"] = cursor.number(signed=True) % (1 << 32)
     else:
-        record["references"] = _references(cursor, _CLASS_FIELDS, state)
+        record["references"] = _references(cursor, _CLASS_FIELDS, state, cid=cid)
         class_id = cursor.number(signed=True)
         if ((value is not None and value != class_id) or (value is None and class_id < 175)
                 or class_id in state.class_ids):
@@ -316,9 +379,21 @@ def _fill(cursor: _Cursor, allocation: _Allocation, index: int, state: _Snapshot
     return record
 
 
-def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm: dict | None) -> dict:
+_Fill = Callable[[_Cursor, _Allocation, int, _Snapshot], dict]
+
+
+def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm: dict | None, *,
+            extra_fills: dict[int, _Fill] | None = None, instance_fill: _Fill | None = None,
+            reference_policy: _ReferencePolicy | None = None) -> dict:
     role = prefix.role
     state = _Snapshot(role, prefix.declared_base_objects, prefix.declared_objects, prefix.declared_code_table_length)
+    if reference_policy is not None:
+        artifact_room = reference_policy.per_artifact
+        if vm is not None:
+            artifact_room -= vm["resolved_reference_count"] + vm["unresolved_reference_count"]
+        state.reference_limit = min(reference_policy.per_stream, artifact_room)
+        if artifact_room < reference_policy.per_stream:
+            state.reference_scope = "artifact"
     if state.total > _SLOT_LIMIT or prefix.declared_clusters > _CLUSTER_LIMIT:
         raise ObjectRecoveryError("sa2-allocation-budget")
     cursor = _Cursor(reader, prefix.file_offset, end)
@@ -327,6 +402,8 @@ def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm:
             raise ObjectRecoveryError("sa2-prefix-mismatch")
     first = state.base + 1
     allocations = []
+    extra_fills = extra_fills or {}
+    fill_cids = _FILL | extra_fills.keys()
     result = {"role": role, "declared_slots": state.total, "base_slots": state.base,
               "allocation_spans": [], "fill_file_offset": None, "records": [],
               "resolved_reference_count": 0, "unresolved_reference_count": 0, "string_bytes": 0}
@@ -344,7 +421,7 @@ def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm:
         if order <= previous_order:
             raise ObjectRecoveryError("sa2-allocation-order-invalid")
         previous_order = order
-        allocation = _allocation(cursor, cid, first, state.total - first + 1, canonical, role)
+        allocation = _allocation(cursor, cid, first, state.total - first + 1, canonical, role, fill_cids)
         if allocation is None:
             return {**result, "status": "allocation-partial", "blocker": {"phase": "allocation", "cid": cid, "file_offset": offset}}
         first += allocation.count
@@ -360,11 +437,14 @@ def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm:
     result.update(status="fills-decoded-roots-unread", blocker=None)
     records = result["records"]
     for allocation in allocations:
-        if allocation.cid not in _FILL:
+        fill = _fill if allocation.cid in _FILL else extra_fills.get(allocation.cid)
+        if allocation.instance_layout is not None:
+            fill = instance_fill
+        if fill is None:
             result.update(status="fill-partial", blocker={"phase": "fill", "cid": allocation.cid, "file_offset": cursor.offset})
             break
         for index in range(allocation.count):
-            records.append(_fill(cursor, allocation, index, state))
+            records.append(fill(cursor, allocation, index, state))
     known = {record["reference_id"] for record in records}
     vm_known = known if vm is None else {record["reference_id"] for record in vm["records"]}
     for record in records:
@@ -384,7 +464,7 @@ def _stream(reader: BoundedFileReader, prefix: sa0._ClusterPrefix, end: int, vm:
 
 
 def _inspect(fd: int, structural: DartAotProbeResult, prefixes: tuple[sa0._ClusterPrefix, ...],
-             elf_policy: ElfParserPolicy, used: int) -> dict:
+             elf_policy: ElfParserPolicy, used: int, **stream_options) -> dict:
     if prefixes[0].declared_objects != prefixes[1].declared_base_objects:
         raise ObjectRecoveryError("sa2-vm-base-count-mismatch")
     limit = min(_READ_LIMIT, elf_policy.max_total_read_bytes - used)
@@ -397,7 +477,7 @@ def _inspect(fd: int, structural: DartAotProbeResult, prefixes: tuple[sa0._Clust
             if region.clustered_size_bytes is None:
                 raise ObjectRecoveryError("sa2-cluster-range-unavailable")
             streams.append(_stream(reader, prefix, region.file_offset + region.clustered_size_bytes,
-                                   streams[0] if streams else None))
+                                   streams[0] if streams else None, **stream_options))
         return {"sa2": {"bytes_read": reader.bytes_read, "coverage": "private-verified-records-partial", "streams": streams}}
 
 
@@ -430,11 +510,19 @@ def main(argv: list[str] | None = None) -> int:
     return 1
 
 
-def _write_private_ledger(path: Path, report: dict) -> None:
+def _write_private_ledger(path: Path, report: dict, *, byte_limit: int | None = None) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump(report, output, ensure_ascii=True, separators=(",", ":"))
+            if byte_limit is None:
+                json.dump(report, output, ensure_ascii=True, separators=(",", ":"))
+            else:
+                written = 1
+                for chunk in json.JSONEncoder(ensure_ascii=True, separators=(",", ":")).iterencode(report):
+                    written += len(chunk)
+                    if written > byte_limit:
+                        raise ObjectRecoveryError("sa3-ledger-budget")
+                    output.write(chunk)
             output.write("\n")
     except (OSError, ValueError):
         path.unlink()
