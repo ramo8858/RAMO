@@ -24,9 +24,15 @@ class Evidence:
     snippet: str
     source_type: str
     group: str = ""
+    apk_entry_ordinal: int | None = None
+    byte_offset: int | None = None
 
     def grep_like(self, display_path: Optional[str] = None) -> str:
         path = self.path if display_path is None else display_path
+        if self.apk_entry_ordinal is not None:
+            path = f"{path} [ZIP #{self.apk_entry_ordinal}]"
+        if self.byte_offset is not None:
+            return f"{path}@0x{self.byte_offset:x}: {self.snippet}"
         if self.line_no is None:
             return f"{path}: {self.snippet}"
         return f"{path}:{self.line_no}:{self.snippet}"
@@ -277,6 +283,7 @@ class ReportModel:
     check_results: list[CheckResult] = field(default_factory=list)
     source_results: list[SourceResult] = field(default_factory=list)
     rule_notes: list[RuleNote] = field(default_factory=list)
+    source_recovery: dict | None = None
 
 
 @dataclass

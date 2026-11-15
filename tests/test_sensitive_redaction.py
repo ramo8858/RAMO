@@ -383,7 +383,7 @@ class SensitiveRedactionBoundaryTests(RedactionAssertions):
                 self.assertNotIn("ramo-scan-synthetic", rendered)
             self.assertIn("jadx/sources/Foo.java", json_text)
             self.assertIn("jadx/sources/Foo.java", html_text)
-            self.assertEqual(set(public_dict), set(asdict(report)))
+            self.assertEqual(set(public_dict), set(asdict(report)) - {"source_recovery"})
             self.assertTrue(
                 json.dumps(asdict(report), ensure_ascii=False) == live_snapshot,
                 "live report was unexpectedly mutated",

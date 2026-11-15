@@ -113,6 +113,25 @@ def inspect_binary_sources(paths: Sequence[str], source_health: "SourceHealthTra
         extract_ascii_strings_cached(path, source_health=source_health)
 
 
+def binary_string_offsets(path: str, indexes: set[int]) -> dict[int, int]:
+    """Translate legacy string indexes to original ELF byte offsets for selected evidence."""
+    try:
+        with Path(path).open("rb") as source:
+            data = source.read((20 << 20) + 1)
+    except OSError:
+        return {}
+    if not indexes or len(data) > 20 << 20:
+        return {}
+    last = max(indexes)
+    offsets = {}
+    for index, match in enumerate(BINARY_STRING_RE.finditer(data), start=1):
+        if index in indexes:
+            offsets[index] = match.start()
+        if index >= last:
+            break
+    return offsets
+
+
 def search_binary_strings(
     paths: Sequence[str],
     *,

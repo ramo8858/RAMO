@@ -142,6 +142,7 @@ class PathPrivacy:
         self._workspace_root: Optional[_LexicalPath] = None
         self._jadx_root: Optional[_LexicalPath] = None
         self._apktool_root: Optional[_LexicalPath] = None
+        self._recovery_root: Optional[_LexicalPath] = None
         self._literal_mappings: list[tuple[str, str]] = []
         self._register_literal(apk_path, self.apk_label)
         self._register_literal(output_root, "reports")
@@ -165,6 +166,10 @@ class PathPrivacy:
                 self._literal_mappings.append((variant, label))
         self._literal_mappings.sort(key=lambda item: len(item[0]), reverse=True)
 
+    def bind_recovered_sources(self, root: object) -> None:
+        self._recovery_root = _lexical_path(root)
+        self._register_literal(root, "apk-member")
+
     def public_path(self, value: object) -> str:
         """Return a safe logical label, failing closed for unknown absolutes."""
         raw = str(value or "")
@@ -183,6 +188,7 @@ class PathPrivacy:
         trusted_roots = (
             (self._jadx_root, "jadx", True),
             (self._apktool_root, "apktool", True),
+            (self._recovery_root, "apk-member", True),
             (self._output_root, "reports", True),
             (self._workspace_root, "workspace-artifact", False),
             (self._repository_root, "repository-artifact", False),

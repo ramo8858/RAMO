@@ -2,6 +2,15 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## SDE-01: security analysis after the resource extraction guard
+
+- Start from clean `3772f2defdc5322f9a57c96ead0a73afeaa1c569`. The RC-1 branch skips both full-APK tools and bypasses the rule dispatcher and finalizer. The scan timer begins after Native and Flutter work.
+- Keep the full extraction guard. Reuse physical ZIP validation and bounded raw payload decoding to recover independent Manifest, referenced Network Security Config, eligible non-conflicting resources and Native string inputs. Reuse DEX-1 verification. Preserve DEX-2/3 isolation requirements and report missing Java and Smali where no production-safe path is available.
+- Run the existing rule groups and finalizers against verified sources. Preserve partial and missing states, rule IDs, claim thresholds, and Flutter limits. Report execution with the existing outcomes and an additive summary. Start total timing before preflight and use monotonic elapsed time.
+- Verify positive and negative fixtures, malformed ZIP and Android metadata, source gaps, extraction-guard behavior, rule/report compatibility and timing. Provide an unstaged cumulative patch and manual Kali acceptance.
+- The positive synthetic APK recovered AXML Manifest and NSC, one canonical DEX, a non-conflicting asset and one Native input. The five existing findings were hardcoded secrets, app-wide cleartext, exported components, backup and debugging. The report held 43 check records with 10 evaluated, 32 source-limited and one not applicable. It showed native byte offsets and ZIP ordinals, and redacted the standalone AWS identifier that was exposed by the first synthetic privacy run.
+- Windows Python 3.14.6 passed compilation, 270 focused and targeted cases with 24 skips, and 1,516 full-discovery cases with 39 skips. A 3,000-case deterministic mutation smoke run exercised the new AXML and ARSC readers. Git whitespace, Bash syntax and the embedded comparison syntax passed. Real-artifact source health, findings, Flutter parity and timing await [manual Kali acceptance](docs/SECURITY_ANALYSIS_RECOVERY.md#manual-kali-acceptance).
+
 ## SA-6: opt-in production Flutter semantic analysis
 
 - Start from clean `71a4bb600436ab20e6d9e6db9faf7ab3dbcfe376`. The operator independently accepted SA-5 on Kali with 11 focused passes, 1,531 full passes and four skips, a matching comparator and zero observations from partial analysis of 559 of 22,932 eligible Functions.

@@ -14,6 +14,8 @@ from ramo.core.path_privacy import PathPrivacy, public_report_copy
 from ramo.core.sensitive_redaction import SensitiveRedactor
 from ramo.models import Evidence, Finding, ReportModel
 from ramo.core.context import score_finding
+from ramo.core.check_results import check_execution_line
+from ramo.core.apk_recovery import recovery_summary_lines
 from ramo.rules.registry import get_rule_identity
 from ramo.reporting.native_report import NativeReport, render_native_report_html
 from ramo.reporting.html_helpers import (
@@ -300,11 +302,18 @@ def build_html_report(
                 f"<td>{coverage}</td>"
                 "</tr>"
             )
+        recovery_html = ""
+        if report.source_recovery is not None:
+            recovery_html = "<ul>" + "".join(
+                f"<li>{html_escape(line)}</li>" for line in recovery_summary_lines(report.source_recovery)
+            ) + "</ul>"
         check_results_html = (
             "<section class='section' id='checks'>"
             "<div class='section-head'><div><h2>Check / Coverage Results</h2>"
             "<div class='desc'>Explicit per-rule outcomes and declared source coverage. "
             "UNKNOWN and ERROR are unresolved decisions, not successful checks.</div></div></div>"
+            f"<div class='desc'>{html_escape(check_execution_line(report.check_results))}</div>"
+            f"{recovery_html}"
             "<div class='table-wrap'><table class='table'>"
             "<thead><tr><th>Rule</th><th>Outcome</th><th>Confidence</th><th>Reason</th>"
             "<th>Required</th><th>Available</th><th>Findings</th><th>Notes</th><th>Coverage notes</th></tr></thead>"

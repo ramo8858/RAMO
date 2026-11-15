@@ -8,7 +8,9 @@ Moved from RAMO_V5.py section:
 from __future__ import annotations
 
 import re
-from typing import Optional, Sequence
+from collections import defaultdict
+from dataclasses import replace
+from typing import Optional, Sequence, TYPE_CHECKING
 
 from ramo.constants import (
     CATEGORY_TITLES,
@@ -41,9 +43,13 @@ from ramo.search.filters import (
     normalize_scan_path,
 )
 from ramo.core.decision import RULE_DECISION_PROFILES, evaluate_rule_decision
-from ramo.core.check_results import ordered_check_results, validate_check_result
+from ramo.core.check_results import check_execution_line, ordered_check_results, validate_check_result
 from ramo.core.source_health import SourceHealthTracker, ordered_source_results
 from ramo.rules.registry import LegacyOutputType, RULES_BY_ID
+from ramo.search.binary import binary_string_offsets
+
+if TYPE_CHECKING:
+    from ramo.core.apk_recovery import RecoveredOrigin
 
 
 _MAX_RULE_NOTES_PER_REPORT = 200
@@ -145,12 +151,14 @@ class AnalysisContext:
         *,
         max_evidence: int = 200,
         native_scan_analysis: AuthoritativeNativeScanAnalysis | None = None,
+        recovered_origins: dict[str, RecoveredOrigin] | None = None,
     ):
         self.report = report
         self.layout = layout
         self.out = out
         self.max_evidence = max_evidence
         self.native_scan_analysis = native_scan_analysis
+        self.recovered_origins = recovered_origins
         self.app_package = report.manifest.package or ""
         self.jvm_files = layout.java_files + layout.kotlin_files
         self.code_files = layout.java_files + layout.kotlin_files + layout.smali_files
@@ -277,6 +285,7 @@ class AnalysisContext:
         self.out.line("")
         self.out.line("==>> Check / Coverage Results")
         self.out.hr()
+        self.out.line(f"    {check_execution_line(results)}")
         for result in results:
             required = ",".join(result.required_sources) or "-"
             available = ",".join(result.available_sources) or "-"
@@ -460,6 +469,8 @@ class AnalysisContext:
             total = len(limited)
         else:
             total = len(deduped)
+        if self.recovered_origins:
+            limited = self._locate_recovered_evidence(limited)
         source_types = sorted({ev.source_type for ev in limited})
         source_type = source_types[0] if len(source_types) == 1 else ("mixed" if source_types else "unknown")
         merged_tags = list(dict.fromkeys(list(tags or []) + list(extra_tags)))
@@ -496,6 +507,26 @@ class AnalysisContext:
         self.report.findings.append(finding)
         self.emit_finding(finding)
         return finding
+
+    def _locate_recovered_evidence(self, evidences: Sequence[Evidence]) -> list[Evidence]:
+        origins = self.recovered_origins or {}
+        indexes: dict[str, set[int]] = defaultdict(set)
+        for evidence in evidences:
+            if evidence.path in origins and evidence.source_type == "native" and evidence.line_no is not None:
+                indexes[evidence.path].add(evidence.line_no)
+        offsets = {path: binary_string_offsets(path, numbers) for path, numbers in indexes.items()}
+        located = []
+        for evidence in evidences:
+            origin = origins.get(evidence.path)
+            if origin is not None:
+                native = evidence.source_type == "native"
+                evidence = replace(
+                    evidence, apk_entry_ordinal=origin.record.ordinal,
+                    line_no=None if origin.rendered or native else evidence.line_no,
+                    byte_offset=offsets.get(evidence.path, {}).get(evidence.line_no) if native else None,
+                )
+            located.append(evidence)
+        return located
 
     # الطباعه 
     def emit_category(self, code: str) -> None:

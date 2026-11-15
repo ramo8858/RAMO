@@ -23,6 +23,7 @@ from ramo.constants import (
 from ramo.models import ReportModel, ToolRun
 from ramo.output import Output, banner
 from ramo.core.commands import is_linux, tool_exists, run_command # is_linux not used here
+from ramo.core.apk_recovery import recover_independent_sources
 from ramo.core.ingestion import (
     DEFAULT_APK_PREFLIGHT_LIMITS,
     ApkPreflightError,
@@ -102,6 +103,8 @@ def iter_evidence_source_paths(report: ReportModel) -> list[str]:
     seen: set[str] = set()
     for finding in report.findings:
         for ev in finding.evidences:
+            if ev.source_type == "native" and ev.apk_entry_ordinal is not None:
+                continue
             raw_path = ev.path or ""
             if not raw_path or raw_path in seen:
                 continue
@@ -288,6 +291,8 @@ def scan_apk(
     flutter_semantic: bool = False,
     flutter_engine_references: FlutterEngineReferences | None = None,
 ) -> tuple[bool, Optional[Path], Optional[Path], Optional[Path]]:
+    start = time.monotonic()
+    started_at = str(datetime.now())
     flutter = flutter or flutter_semantic
     if flutter_engine_references is not None and not flutter:
         raise ValueError("Flutter engine references require enabled Flutter analysis.")
@@ -364,8 +369,6 @@ def scan_apk(
                 sensitive_redactor=sensitive_redactor,
             )
             banner(out)
-            start = time.time()
-            started_at = str(datetime.now())
             report = ReportModel(
                 tool_name=TOOL_NAME,
                 tool_tagline=TOOL_TAGLINE,
@@ -394,12 +397,22 @@ def scan_apk(
             out.line("")
 
             if preflight.has_case_distinct_resources:
-                audit_workspace(workspace.root, resource_limits)
+                usage = audit_workspace(workspace.root, resource_limits)
+                recovery_root = workspace.root / "recovered"
+                path_privacy.bind_recovered_sources(recovery_root)
+                recovery = recover_independent_sources(
+                    authoritative_apk, recovery_root, preflight_limits=preflight_limits,
+                    resource_limits=resource_limits, usage=usage, inventory=preflight.native_inventory,
+                    analyzed=native_scan_analysis,
+                )
+                audit_workspace(workspace.root, resource_limits, reject_hard_links=True)
                 record_resource_compatibility_scan(
                     report,
                     out,
                     native_inventory=preflight.native_inventory,
                     native_scan_analysis=native_scan_analysis,
+                    recovery=recovery,
+                    max_evidence=max_evidence,
                 )
             else:
                 jadx_run = run_command(
@@ -491,7 +504,7 @@ def scan_apk(
                 emit_native_report(output, native_report)
 
                 report.finished_at = str(datetime.now())
-                report.duration_seconds = time.time() - start
+                report.duration_seconds = time.monotonic() - start
                 output.line("")
                 output.line(f"[+] Scan finished at: {report.finished_at}")
                 output.line(f"[+] Total duration: {report.duration_seconds:.2f} seconds")
@@ -520,7 +533,7 @@ def scan_apk(
                     if viewer_count:
                         output.line(f"[+] Evidence viewers: {html_path.parent / EVIDENCE_VIEWER_DIR} ({viewer_count} files)")
 
-            if "flutter_analysis" not in native_report:
+            if "flutter_analysis" not in native_report and not preflight.has_case_distinct_resources:
                 publish_reports(out)
                 return True, txt_path, html_path, json_path
             # Legacy source viewers need the workspace. Publish the Flutter

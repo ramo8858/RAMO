@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable
 
 from ramo.constants import CONFIDENCE_ORDER
@@ -99,3 +100,24 @@ def validate_check_result(result: CheckResult) -> CheckResult:
 def ordered_check_results(results: Iterable[CheckResult]) -> list[CheckResult]:
     """Return a new list in canonical registry order without mutating callers."""
     return sorted(results, key=lambda result: (RULE_ORDER.get(result.rule_id, len(RULE_ORDER)), result.rule_id))
+
+
+def check_execution_summary(results: list[CheckResult]) -> dict:
+    counts = Counter(result.outcome for result in results)
+    source_limited = sum(result.reason_code in (
+        "required-source-error", "required-source-unavailable", "required-source-incomplete",
+    ) for result in results)
+    return {
+        "registered": len(RULES_BY_ID),
+        "reported": len(results),
+        "evaluated": len(results) - source_limited - counts[CheckOutcome.NOT_APPLICABLE],
+        "source_limited": source_limited,
+        "outcomes": {outcome.value: counts[outcome] for outcome in CheckOutcome},
+    }
+
+
+def check_execution_line(results: list[CheckResult]) -> str:
+    summary = check_execution_summary(results)
+    outcomes = ", ".join(f"{key}={count}" for key, count in summary["outcomes"].items())
+    return (f"Checks: {summary['reported']}/{summary['registered']} reported, "
+            f"{summary['evaluated']} evaluated, {summary['source_limited']} source-limited | {outcomes}")

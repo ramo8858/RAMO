@@ -12,6 +12,8 @@
 
 ## Core invariants
 
+The case-distinct resource guard keeps whole-APK tools off the guarded archive. The independent recovery branch sends verified inputs to the same rule dispatcher and finalizer. See the [source and report contract](SECURITY_ANALYSIS_RECOVERY.md).
+
 - A single malformed artifact should reduce coverage, not terminate unrelated analysis.
 - Every finding must retain enough evidence to explain why it exists.
 - Coverage and tool failures must be visible in reports.

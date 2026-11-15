@@ -288,7 +288,7 @@ def render_evidence_block(finding: Finding) -> str:
         viewer_href = evidence_viewer_href(raw_path, ev.line_no)
 
         eye_button_html = ""
-        if raw_path:
+        if raw_path and not (ev.source_type == "native" and ev.apk_entry_ordinal is not None):
             line_title = f" at line {ev.line_no}" if ev.line_no is not None else ""
             data_line = "" if ev.line_no is None else f" data-line='{html_attr(ev.line_no)}'"
             eye_button_html = (
@@ -311,6 +311,10 @@ def render_evidence_block(finding: Finding) -> str:
         line_html = ""
         if ev.line_no is not None:
             line_html = f" <span class='evidence-line'>L{ev.line_no}</span>"
+        if ev.byte_offset is not None:
+            line_html = f" <span class='evidence-line'>Offset 0x{ev.byte_offset:x}</span>"
+        if ev.apk_entry_ordinal is not None:
+            line_html += f" <span class='evidence-group'>ZIP #{ev.apk_entry_ordinal}</span>"
 
         group_html = ""
         if ev.group:

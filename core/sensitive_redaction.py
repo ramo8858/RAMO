@@ -91,6 +91,7 @@ _STANDALONE_TOKEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "token"),
     (re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b"), "api-key"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "api-key"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "credential"),
 )
 
 

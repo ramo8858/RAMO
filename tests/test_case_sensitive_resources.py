@@ -199,13 +199,16 @@ class CaseResourceScannerTests(NativeProductionFixture):
         report = json.loads(json_file.read_text(encoding="utf-8"))
         self.assertTrue(report["partial_scan"])
         self.assertEqual(report["findings"], [])
-        self.assertEqual(report["check_results"], [])
+        self.assertEqual(len(report["check_results"]), 43)
         self.assertEqual([run["status"] for run in report["tool_runs"]], ["skipped", "skipped"])
         self.assertTrue(all(run["command"] == [] for run in report["tool_runs"]))
         sources = {item["source_id"]: item for item in report["source_results"]}
-        for name in ("manifest", "network_security_config", "jadx_source", "apktool_tree", "resource_text", "native_strings"):
+        for name in ("jadx_source", "apktool_tree", "resource_text"):
             self.assertEqual(sources[name]["state"], "MISSING")
-            self.assertEqual(sources[name]["reason_codes"], [EXTRACTION_UNVERIFIED])
+            self.assertIn(EXTRACTION_UNVERIFIED, sources[name]["reason_codes"])
+        self.assertEqual(sources["manifest"]["state"], "COMPLETE")
+        self.assertEqual(sources["native_strings"]["state"], "COMPLETE")
+        self.assertNotIn("network_security_config", sources)
         self.assertEqual(sources["native_binary"]["state"], "COMPLETE")
         view = report["native_analysis"]
         self.assertEqual(view["coverage"]["parsed"], 1)
@@ -284,7 +287,7 @@ class CaseResourceScannerTests(NativeProductionFixture):
         self.assertEqual(view["dart_aot"], baseline["dart_aot"])
         self.assertEqual(view["dart_aot"]["image_header_count"], 4)
         self.assertTrue(report["partial_scan"])
-        self.assertEqual(report["check_results"], [])
+        self.assertEqual(len(report["check_results"]), 43)
         txt_report, html_report = (path.read_text(encoding="utf-8") for path in (txt, html))
         for line in flutter_report_lines(view):
             self.assertIn(line, txt_report)

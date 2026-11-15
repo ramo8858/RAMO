@@ -24,7 +24,10 @@ def run_v5_network_rules(ctx: AnalysisContext) -> None:
     network_model = ctx.report.network_security
 
     cleartext_config_evidences: list[Evidence] = []
-    if ctx.report.manifest.uses_cleartext_traffic is True:
+    # On the independent path, a referenced NSC can override the Manifest
+    # declaration. Only the verified NSC contributes an app-wide policy claim.
+    manifest_policy_available = ctx.recovered_origins is None or not network_model.referenced_in_manifest
+    if manifest_policy_available and ctx.report.manifest.uses_cleartext_traffic is True:
         cleartext_config_evidences.append(evidence_note(manifest_path, 'android:usesCleartextTraffic="true"', source_type="xml"))
     if network_model.base_cleartext_permitted is True and network_model.path:
         cleartext_config_evidences.append(evidence_note(network_model.path, 'base-config/root cleartextTrafficPermitted="true"', source_type="xml"))

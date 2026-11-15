@@ -19,7 +19,8 @@ from ramo.models import Coverage, DecompiledLayout, ManifestModel, ReportModel
 from ramo.models import SourceState, ToolRun
 from ramo.output import Output
 from ramo.parsers.manifest import parse_manifest
-from ramo.parsers.network_security import parse_network_security
+from ramo.parsers.network_security import parse_network_security, parse_network_security_file
+from ramo.core.apk_recovery import GUARD_REASON, RecoveredSources, recovery_summary_lines
 from ramo.core.context import AnalysisContext
 from ramo.core.rule_finalization import finalize_migrated_rule_results
 from ramo.native.inventory import (
@@ -351,36 +352,66 @@ def record_resource_compatibility_scan(
     *,
     native_inventory: NativeArchiveInventory,
     native_scan_analysis: AuthoritativeNativeScanAnalysis,
+    recovery: RecoveredSources,
+    max_evidence: int,
 ) -> None:
-    """Report authoritative coverage when resource extraction is unverified."""
-    reason = "resource-case-extraction-unverified"
+    """Dispatch existing checks with only verified, independent sources."""
+    reason = GUARD_REASON
     note = "JADX and Apktool were skipped because output identity is unverified for case-distinct resource names."
     report.tool_runs.extend(
         ToolRun(name=tool, command=[], status="skipped", note=f"[{reason}] {note}")
         for tool in ("jadx", "apktool")
     )
     report.partial_scan = True
-    layout = DecompiledLayout()
-    populate_coverage(report, layout, native_inventory)
-    ctx = AnalysisContext(report, layout, out, native_scan_analysis=native_scan_analysis)
-    ctx.add_warning(f"[{reason}] {note} Extraction-dependent checks were not evaluated.")
+    report.source_recovery = recovery.summary()
+    warning = f"[{reason}] {note} Existing checks use verified sources where available."
+    report.warnings.append(warning)
+    out.line(f"[!] {warning}")
+    for line in recovery_summary_lines(report.source_recovery):
+        out.line(f"    {line}")
+    analyze_layout(
+        report, recovery.layout, out, max_evidence=max_evidence,
+        native_inventory=native_inventory, native_scan_analysis=native_scan_analysis, recovery=recovery,
+    )
 
-    unavailable = ["jadx_source", "apktool_tree", "manifest", "network_security_config", "resource_text"]
-    if native_inventory.complete and native_inventory.total_native_count == 0:
-        apply_native_inventory_health(ctx, native_inventory, reconcile_native_inventory(native_inventory, layout))
-    else:
-        unavailable.append("native_strings")
-    for source_id in unavailable:
+
+def _record_recovered_file_health(ctx: AnalysisContext, inventory: NativeArchiveInventory, recovery: RecoveredSources) -> None:
+    _record_native_binary_health(ctx, inventory)
+    for source_id, reason in (
+        ("jadx_source", "recovery-java-production-isolation-unavailable"),
+        ("apktool_tree", "recovery-smali-verified-disassembly-unavailable"),
+    ):
         ctx.source_health.record_item(
-            source_id,
-            SourceState.MISSING,
-            item_key=reason,
-            reason_codes=(reason,),
-            coverage_notes=(note,),
-            skipped=True,
+            source_id, SourceState.MISSING, item_key=GUARD_REASON,
+            reason_codes=(GUARD_REASON, reason), skipped=True,
         )
-    _record_native_binary_health(ctx, native_inventory)
-    ctx.emit_source_results()
+    has_resources = bool(ctx.layout.asset_text_files or any(path != ctx.layout.manifest_path for path in ctx.layout.xml_files))
+    ctx.source_health.record_item(
+        "resource_text", SourceState.PARTIAL if has_resources else SourceState.MISSING,
+        item_key=GUARD_REASON, reason_codes=(GUARD_REASON,),
+        coverage_notes=("Only a bounded subset of independent resources was available.",),
+        observed=False, failed=not has_resources, skipped=True,
+    )
+    inspect_text_sources([path for path in ctx.all_text_app_files if path != ctx.layout.manifest_path], ctx.source_health)
+    if recovery.native_omitted:
+        ctx.source_health.record_item(
+            "native_strings", SourceState.PARTIAL if ctx.native_app_files else SourceState.MISSING,
+            item_key="recovery-native-scope", reason_codes=("recovery-native-scope-incomplete",),
+            observed=False, failed=not ctx.native_app_files, skipped=True,
+        )
+    elif not inventory.total_native_count and inventory.complete:
+        apply_native_inventory_health(ctx, inventory, reconcile_native_inventory(inventory, ctx.layout))
+    inspect_binary_sources(ctx.native_app_files, ctx.source_health)
+    for source_id, unavailable in (
+        ("manifest", not ctx.layout.manifest_path),
+        ("network_security_config", not ctx.layout.manifest_path or (
+            bool(ctx.report.manifest.network_security_config) and recovery.network_path is None
+        )),
+    ):
+        if unavailable:
+            ctx.source_health.record_item(
+                source_id, SourceState.MISSING, item_key=GUARD_REASON, reason_codes=(GUARD_REASON,), skipped=True,
+            )
 
 
 def analyze_layout(
@@ -391,6 +422,7 @@ def analyze_layout(
     max_evidence: int,
     native_inventory: NativeArchiveInventory | None = None,
     native_scan_analysis: AuthoritativeNativeScanAnalysis | None = None,
+    recovery: RecoveredSources | None = None,
 ) -> None:
     populate_coverage(report, layout, native_inventory)
 
@@ -403,7 +435,10 @@ def analyze_layout(
     else:
         report.manifest = parse_manifest(Path(layout.manifest_path))
         print_manifest_summary(out, report.manifest)
-        report.network_security = parse_network_security(layout, report.manifest)
+        report.network_security = (
+            parse_network_security_file(report.manifest, recovery.network_path) if recovery is not None
+            else parse_network_security(layout, report.manifest)
+        )
 
     out.line("")
     out.c(COLOR_CYAN_BOLD)
@@ -417,10 +452,14 @@ def analyze_layout(
 
     ctx = AnalysisContext(
         report, layout, out, max_evidence=max_evidence, native_scan_analysis=native_scan_analysis,
+        recovered_origins=recovery.origins if recovery is not None else None,
     )
-    record_tool_source_health(ctx)
     record_structured_source_health(ctx)
-    record_file_source_health(ctx, native_inventory)
+    if recovery is not None and native_inventory is not None:
+        _record_recovered_file_health(ctx, native_inventory, recovery)
+    else:
+        record_tool_source_health(ctx)
+        record_file_source_health(ctx, native_inventory)
     if report.coverage.smali_files == 0:
         ctx.add_warning("No Smali files were available for analysis. Resilience coverage may be partial.")
         report.partial_scan = True

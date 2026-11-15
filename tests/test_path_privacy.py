@@ -340,7 +340,9 @@ class PublicReportBoundaryTests(unittest.TestCase):
         )
 
         public_dict = report_to_dict(report, privacy)
-        self.assertEqual(set(public_dict), set(asdict(report)))
+        self.assertEqual(set(public_dict), set(asdict(report)) - {"source_recovery"})
+        self.assertNotIn("apk_entry_ordinal", public_dict["findings"][0]["evidences"][0])
+        self.assertNotIn("byte_offset", public_dict["findings"][0]["evidences"][0])
         self.assertIsInstance(public_dict["tool_runs"][0]["command"], list)
         self.assertIsInstance(public_dict["findings"][0]["evidences"][0]["path"], str)
         json_text = json.dumps(public_dict, ensure_ascii=False)

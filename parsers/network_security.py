@@ -32,8 +32,12 @@ def resolve_network_security_path(layout: DecompiledLayout, manifest: ManifestMo
 
 
 def parse_network_security(layout: DecompiledLayout, manifest: ManifestModel) -> NetworkSecurityModel:
+    return parse_network_security_file(manifest, resolve_network_security_path(layout, manifest))
+
+
+def parse_network_security_file(manifest: ManifestModel, candidate: Path | None) -> NetworkSecurityModel:
+    """Parse the bound resource, or preserve an unresolved Manifest reference."""
     model = NetworkSecurityModel(referenced_in_manifest=bool(manifest.network_security_config))
-    candidate = resolve_network_security_path(layout, manifest)
     if candidate is None:
         if manifest.network_security_config:
             model.path = f"@xml/{manifest.network_security_config}"
