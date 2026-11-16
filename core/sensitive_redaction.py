@@ -10,10 +10,18 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
+from ramo.core.credential_patterns import (
+    AWS_ACCESS_KEY_ID,
+    GENERIC_CREDENTIAL_NAME,
+    GOOGLE_API_KEY,
+    PRIVATE_KEY_LABEL,
+    STRONG_CREDENTIALS,
+)
+
 
 _SECRET_KEY_PATTERN = (
     r"(?:aws[_-]secret[_-]access[_-]key|aws[_-]access[_-]key[_-]id|"
-    r"client[_-]?secret|"
+    r"client[_-]?secret|private[_-]?key|access[_-]?key|bearer|jwt|pin|"
     r"x-api-key|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|"
     r"refresh[_-]?token|bearer[_-]?token|token|password|passwd|pwd|secret)"
 )
@@ -29,13 +37,13 @@ _QUOTED_VALUE_PATTERN = (
 )
 
 _PRIVATE_KEY_BLOCK_RE = re.compile(
-    r"-----BEGIN (?P<label>(?:(?:RSA|EC|OPENSSH|ENCRYPTED) )?PRIVATE KEY)-----"
+    rf"-----BEGIN (?P<label>{PRIVATE_KEY_LABEL})-----"
     r".*?"
     r"-----END (?P=label)-----",
     flags=re.IGNORECASE | re.DOTALL,
 )
 _PRIVATE_KEY_TAIL_RE = re.compile(
-    r"-----BEGIN (?:(?:RSA|EC|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----.*\Z",
+    rf"-----BEGIN {PRIVATE_KEY_LABEL}-----.*\Z",
     flags=re.IGNORECASE | re.DOTALL,
 )
 _HTTP_URL_RE = re.compile(r"\bhttps?://[^\s<>\"']+", flags=re.IGNORECASE)
@@ -63,6 +71,9 @@ _UNQUOTED_ASSIGNMENT_RE = re.compile(
     _KEY_PREFIX + r"(?P<value>[^\s\"'&,;}\]\)]+)",
     flags=re.IGNORECASE,
 )
+_COMPOUND_ASSIGNMENT_PREFIX = re.compile(r"(?<![A-Za-z0-9_.$-])(?P<name>[A-Za-z0-9_.$-]+)\s*[:=]\s*")
+_QUOTED_VALUE = re.compile(_QUOTED_VALUE_PATTERN)
+_UNQUOTED_VALUE = re.compile(r"(?P<value>[^\s\"'&,;}\]\)]+)")
 _QUOTED_CALL_RE = re.compile(
     (
         rf"(?P<prefix>(?<![A-Za-z0-9_])(?P<key>{_SECRET_KEY_PATTERN})"
@@ -86,12 +97,10 @@ _STANDALONE_TOKEN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         ),
         "token",
     ),
-    (re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"), "token"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "token"),
-    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "token"),
-    (re.compile(r"\bsk_live_[A-Za-z0-9]{16,}\b"), "api-key"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "api-key"),
-    (re.compile(r"AKIA[0-9A-Z]{16}"), "credential"),
+    (GOOGLE_API_KEY, "api-key"),
+    (AWS_ACCESS_KEY_ID, "credential"),
+    *STRONG_CREDENTIALS,
 )
 
 
@@ -114,6 +123,28 @@ def _placeholder(category: str) -> str:
     return f"<redacted:{category}>"
 
 
+def _redact_compound_assignments(text: str) -> str:
+    """Mask compound assignments in text fields before structural output is formatted."""
+    output: list[str] = []
+    cursor = 0
+    for assignment in _COMPOUND_ASSIGNMENT_PREFIX.finditer(text):
+        name = assignment["name"]
+        if name.isidentifier() or assignment.start() < cursor:
+            continue
+        key = GENERIC_CREDENTIAL_NAME.search(name)
+        if not key:
+            continue
+        value = _QUOTED_VALUE.match(text, assignment.end()) or _UNQUOTED_VALUE.match(text, assignment.end())
+        if value and value["value"]:
+            start, end = value.span("value")
+            output.extend((text[cursor:start], _placeholder(_category_for_key(key[0]))))
+            cursor = end
+    if not output:
+        return text
+    output.append(text[cursor:])
+    return "".join(output)
+
+
 class SensitiveRedactor:
     """Redact explicit high-confidence secrets from a public text value."""
 
@@ -133,6 +164,7 @@ class SensitiveRedactor:
         value = _QUOTED_CALL_RE.sub(self._redact_quoted_call, value)
         value = _QUOTED_ASSIGNMENT_RE.sub(self._redact_quoted_assignment, value)
         value = _UNQUOTED_ASSIGNMENT_RE.sub(self._redact_unquoted_assignment, value)
+        value = _redact_compound_assignments(value)
         for pattern, category in _STANDALONE_TOKEN_PATTERNS:
             value = pattern.sub(_placeholder(category), value)
         return value

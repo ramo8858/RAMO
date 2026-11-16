@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Sequence
 
 from ramo.models import Evidence
+from ramo.core.credential_patterns import (
+    GENERIC_CREDENTIAL_NAME,
+    GOOGLE_API_KEY,
+    REVIEW_CREDENTIAL_PATTERNS,
+    STRONG_CREDENTIALS,
+)
 from ramo.core.layout import path_source_type
 from ramo.search.filters import (
     dedupe_evidences,
@@ -33,12 +39,23 @@ from ramo.search.correlation import (
     window_for_line,
 )
 from ramo.rules.detectors_shared import URL_FALSE_POSITIVE_RE
+from ramo.rules.firebase_config import firebase_client_keys
 
 
 PLACEHOLDER_SECRET_VALUE_RE = re.compile(
     r"(?i)^(?:example|sample|test|debug|dummy|changeme|replace(?:_?me)?|your[_-]?(?:api|token|key|secret)|api[_-]?key|secret|token|password|passwd|null|none|false|true|username|value|xxx+|000+)$"
 )
 CODE_LIKE_SECRET_EXTS = {".java", ".kt", ".smali", ".json", ".yml", ".yaml", ".properties", ".prop", ".cfg", ".conf", ".ini", ".toml"}
+_CREDENTIAL_PATTERNS = tuple(pattern for pattern, _ in STRONG_CREDENTIALS) + REVIEW_CREDENTIAL_PATTERNS
+_GOOGLE_KEY_FIELD = r"(?:api[_-]?key|current[_-]?key|x-api-key|firebase[_-]?api[_-]?key|google[_-]?api[_-]?key|google_crash_reporting_api_key)"
+_GOOGLE_KEY_ASSIGNMENT = re.compile(
+    rf"(?<![\w$-])(?P<q>[\"']?)(?P<field>(?i:{_GOOGLE_KEY_FIELD}))(?P=q)(?![\w$-])"
+    rf"\s*[:=]\s*(?P<quote>[\"'])(?P<value>{GOOGLE_API_KEY.pattern})(?P=quote)"
+)
+_GOOGLE_KEY_XML = re.compile(
+    rf"<string\b[^<>]*\sname=(?P<quote>[\"'])(?P<field>{_GOOGLE_KEY_FIELD})(?P=quote)"
+    rf"[^<>]*>\s*(?P<value>{GOOGLE_API_KEY.pattern})\s*</string>"
+)
 
 
 def count_class_buckets(value: str) -> int:
@@ -84,19 +101,9 @@ def looks_like_real_secret_value(value: str) -> bool:
     return len(set(cleaned)) >= 8
 
 
-def find_hardcoded_secret_hits(text_paths: Sequence[str], native_paths: Sequence[str]) -> list[Evidence]:
-    known_secret_patterns = [
-        re.compile(r"AIza[0-9A-Za-z\-_]{35}"),
-        re.compile(r"AKIA[0-9A-Z]{16}"),
-        re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{20,}(?![A-Za-z0-9])"),
-        re.compile(r"xox[baprs]-[A-Za-z0-9\-]{10,}"),
-        re.compile(r"sk_(?:live|test)_[0-9A-Za-z]{16,}"),
-        re.compile(r"-----BEGIN (?:RSA|DSA|EC|OPENSSH|PGP|PRIVATE) KEY-----"),
-        re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]{8,}\.[A-Za-z0-9._-]{8,}"),
-    ]
-    strict_name_re = re.compile(
-        r"(?ix)\b(?:api[_-]?key|client[_-]?secret|private[_-]?key|access[_-]?key|bearer|jwt|password|passwd|pwd|pin)\b"
-    )
+def find_hardcoded_secret_hits(
+    text_paths: Sequence[str], native_paths: Sequence[str], *, package: str = "",
+) -> list[Evidence]:
     generic_assignment_patterns = [
         re.compile(
             r'''(?ix)
@@ -119,18 +126,21 @@ def find_hardcoded_secret_hits(text_paths: Sequence[str], native_paths: Sequence
     for path in text_paths:
         if is_probably_documentation_path(path) or is_probably_test_or_sample_path(path):
             continue
-        suffix = Path(path).suffix.lower()
+        artifact = Path(path)
+        suffix = artifact.suffix.lower()
         lines = read_text_lines_cached(path)
         if not lines:
             continue
+        public_google_keys: set[str] | None = None
         for idx, line in enumerate(lines, start=1):
             if should_skip_line(line, URL_FALSE_POSITIVE_RE):
                 continue
             if re.search(r"(?i)(?:todo|fixme|example|sample|dummy|mock)", line):
                 continue
             matched = False
-            for regex in known_secret_patterns:
-                match = regex.search(line)
+            outside_google_keys = GOOGLE_API_KEY.sub(" ", line) if "AIza" in line else line
+            for regex in _CREDENTIAL_PATTERNS:
+                match = regex.search(outside_google_keys)
                 if not match:
                     continue
                 value = match.group(0).strip()
@@ -141,6 +151,18 @@ def find_hardcoded_secret_hits(text_paths: Sequence[str], native_paths: Sequence
                 break
             if matched:
                 continue
+            if "AIza" in line and (suffix == ".xml" or suffix in CODE_LIKE_SECRET_EXTS):
+                pattern = _GOOGLE_KEY_XML if suffix == ".xml" else _GOOGLE_KEY_ASSIGNMENT
+                for match in pattern.finditer(line):
+                    if public_google_keys is None:
+                        public_google_keys = firebase_client_keys(artifact, package=package)
+                    if match["value"] not in public_google_keys:
+                        snippet = f'Google API key field ({match["field"]}, usage unverified): {match["value"]}'
+                        results.append(Evidence(path, idx, snippet, path_source_type(path)))
+                        matched = True
+                        break
+                if matched:
+                    continue
             # Reduce false positives: generic assignments are allowed only in code-like or config-like files,
             # not in XML value resources or documentation-heavy files.
             if suffix not in CODE_LIKE_SECRET_EXTS or is_values_resource_path(path):
@@ -151,15 +173,18 @@ def find_hardcoded_secret_hits(text_paths: Sequence[str], native_paths: Sequence
                     continue
                 name = (match.groupdict().get("name") or "").strip()
                 value = (match.groupdict().get("value") or "").strip()
-                if not strict_name_re.search(name):
+                if not GENERIC_CREDENTIAL_NAME.search(name):
                     continue
-                if is_placeholder_secret_value(value):
+                if GOOGLE_API_KEY.fullmatch(value) or is_placeholder_secret_value(value):
                     continue
                 if not looks_like_real_secret_value(value):
                     continue
                 results.append(Evidence(path=path, line_no=idx, snippet=truncate_text(f"{name}={value}"), source_type=path_source_type(path)))
                 break
-    native_hits = search_binary_strings(native_paths, regexes=known_secret_patterns, max_total=60, capture_mode="match")
+    native_hits = search_binary_strings(
+        native_paths, regexes=_CREDENTIAL_PATTERNS, max_total=60, capture_mode="match",
+        ignored_pattern=GOOGLE_API_KEY,
+    )
     return dedupe_evidences(results + native_hits)
 
 

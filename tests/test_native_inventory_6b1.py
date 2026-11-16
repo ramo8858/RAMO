@@ -535,7 +535,7 @@ class NativeCheckResultRegressionTests(unittest.TestCase):
             source = root / "Signals.java"
             source.write_text(
                 "class Signals {\n"
-                '  String apiKey = "AIza' + ("A" * 35) + '";\n'
+                '  String token = "ghp_Q9Aa2V4mc5Vr7Dp3yWuT8g5Z";\n'
                 "  Object root = new RootBeer();\n"
                 '  String emulator() { return Build.MODEL + " generic"; }\n'
                 "}\n",

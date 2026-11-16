@@ -4,10 +4,9 @@ MASVS V2 - Data Storage and Privacy rules.
 
 from __future__ import annotations
 
-import re
-
 from ramo.constants import MASVS_REFS
 from ramo.core.context import AnalysisContext, evidence_note
+from ramo.core.credential_patterns import has_strong_credential
 from ramo.search.text import compile_any_regex, search_text_files
 from ramo.rules.detectors_crypto import find_hardcoded_secret_hits
 from ramo.rules.detectors_storage import (
@@ -138,19 +137,17 @@ def run_v2_storage_rules(ctx: AnalysisContext) -> None:
             tags=["manifest", "backup", "misconfiguration"],
         )
 
-    hardcoded_secret_hits = find_hardcoded_secret_hits(ctx.all_text_app_files, ctx.native_app_files)
+    hardcoded_secret_hits = find_hardcoded_secret_hits(
+        ctx.all_text_app_files, ctx.native_app_files, package=ctx.report.manifest.package,
+    )
     if hardcoded_secret_hits:
         # Separate strong-pattern hits from generic-assignment hits so the profile
         # can elevate to Confirmed only on strong evidence.
-        strong_re = re.compile(
-            r"(?:AIza[0-9A-Za-z\-_]{35}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|"
-            r"xox[baprs]-[A-Za-z0-9\-]{10,}|sk_(?:live|test)_[0-9A-Za-z]{16,}|"
-            r"BEGIN (?:RSA|DSA|EC|OPENSSH|PGP|PRIVATE) KEY|"
-            r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]{8,}\.[A-Za-z0-9._-]{8,})",
-            re.IGNORECASE,
-        )
-        secret_value_hits = [ev for ev in hardcoded_secret_hits if strong_re.search(ev.snippet or "")]
-        sensitive_id_hits = [ev for ev in hardcoded_secret_hits if not strong_re.search(ev.snippet or "")]
+        secret_value_hits = []
+        sensitive_id_hits = []
+        for evidence in hardcoded_secret_hits:
+            group = secret_value_hits if has_strong_credential(evidence.snippet or "") else sensitive_id_hits
+            group.append(evidence)
         groups = {
             "secret_value": secret_value_hits or hardcoded_secret_hits,
             "sensitive_identifier": sensitive_id_hits,
@@ -159,7 +156,7 @@ def run_v2_storage_rules(ctx: AnalysisContext) -> None:
             rule_id="V2-HARDCODED-SECRETS",
             category="V2",
             title="Potential hard-coded secrets detected",
-            description="Developer-owned code/resources contain values that look like real API keys, tokens, private-key markers, or secret assignments.",
+            description="Developer-controlled artifacts contain credential-shaped values, markers, or API key fields of unverified usage. Credential validity, privileges, and external use require separate verification.",
             severity="High",
             confidence="High",
             status="Risky",

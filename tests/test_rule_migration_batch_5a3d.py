@@ -254,7 +254,7 @@ class RuleExecutionTests(unittest.TestCase):
     def test_actual_v5_positive_outcomes(self) -> None:
         cases = (
             ('new URL("http://legacy.acme.invalid");', "V5-HTTP-URL-LITERALS", CheckOutcome.REVIEW),
-            ('SSLContext.getInstance("TLSv1");', "V5-WEAK-TLS", CheckOutcome.FAIL),
+            ('javax.net.ssl.SSLContext.getInstance("TLSv1");', "V5-WEAK-TLS", CheckOutcome.FAIL),
             (
                 "class Trust implements X509TrustManager {\n"
                 "void checkServerTrusted(X509Certificate[] chain, String authType) { }\n"
@@ -311,7 +311,7 @@ class RuleExecutionTests(unittest.TestCase):
     def test_actual_positive_ignores_degraded_required_coverage(self) -> None:
         cases = (
             ('new URL("http://legacy.acme.invalid");', "V5-HTTP-URL-LITERALS", CheckOutcome.REVIEW, "resource_text", SourceState.PARTIAL),
-            ('SSLContext.getInstance("TLSv1");', "V5-WEAK-TLS", CheckOutcome.FAIL, "apktool_tree", SourceState.ERROR),
+            ('javax.net.ssl.SSLContext.getInstance("TLSv1");', "V5-WEAK-TLS", CheckOutcome.FAIL, "apktool_tree", SourceState.ERROR),
         )
         for source, rule_id, expected, degraded_source, state in cases:
             with self.subTest(rule_id=rule_id):

@@ -53,7 +53,13 @@ class Output:
             print(self.public_text(text), end="", flush=True)
 
     def line(self, text: str = "") -> None:
-        text = self.public_text(text)
+        self._write_line(self.public_text(text))
+
+    def structured_line(self, template: str, /, *fields: str | int) -> None:
+        """Sanitize fields before inserting them into a tool-owned template."""
+        self._write_line(template.format(*(self.public_text(str(value)) for value in fields)))
+
+    def _write_line(self, text: str) -> None:
         print(text)
         self.raw_lines.append(text)
         if self._txt_fp is not None:

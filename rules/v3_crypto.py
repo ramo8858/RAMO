@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from ramo.constants import MASVS_REFS
 from ramo.core.context import AnalysisContext
+from ramo.rules.api_operands import CIPHER, find_weak_configuration_hits
 from ramo.search.text import compile_any_regex, search_text_files
 from ramo.rules.detectors_crypto import find_noncrypto_random_sensitive_hits
 
@@ -35,18 +36,13 @@ def run_v3_crypto_rules(ctx: AnalysisContext) -> None:
             tags=["crypto", "weak-hash"],
         )
 
-    weak_cipher_patterns = compile_any_regex([
-        r"Cipher\.getInstance\s*\(\s*[\"'](?:AES(?:/ECB(?:/PKCS5Padding)?)?|DES(?:ede)?(?:/[^\"']+)?)",
-        r"Cipher\.getInstance\s*\(\s*[\"'](?:RC2|RC4|ARCFOUR|Blowfish|RSA/ECB/PKCS1Padding)[^\"']*[\"']\s*\)",
-        r"Ljavax/crypto/Cipher;->getInstance.*(?:AES/ECB|DES|RC4|ARCFOUR|RSA/ECB/PKCS1Padding)",
-    ], ignore_case=True)
-    weak_cipher_hits = search_text_files(ctx.code_app_files, regexes=weak_cipher_patterns, max_total=120)
+    weak_cipher_hits = find_weak_configuration_hits(ctx.code_app_files, CIPHER, max_total=120)
     if weak_cipher_hits:
         ctx.add_finding(
             rule_id="V3-WEAK-CIPHER",
             category="V3",
             title="Weak or legacy cipher mode/configuration detected",
-            description="Developer code explicitly requests ECB, DES/3DES, RC4/ARCFOUR, Blowfish, or PKCS#1 v1.5 style RSA configuration.",
+            description="Developer-controlled code explicitly requests a legacy symmetric cipher or AES in ECB mode. Review where the requested transformation is used and what data it protects.",
             severity="High",
             confidence="High",
             status="Confirmed",

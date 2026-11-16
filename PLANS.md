@@ -2,6 +2,24 @@
 
 Use this template before changes that affect more than three files, add an analyzer, change the report schema, or alter rule semantics.
 
+## P0-A: security detection accuracy
+
+- Start from clean `a566d838f4320eb411503031fc05a3ec8030c0bd`. Reproduce the V3 cipher prefix, the V5 Smali TLS prefix and the V2 public-client-key promotion on synthetic inputs before changing rule code.
+- V3-WEAK-CIPHER requires an attributable JCA factory argument and an explicitly obsolete cipher or ECB configuration. Provider defaults and context-dependent constructions keep the existing UNKNOWN on insufficient evidence. V5-WEAK-TLS requires an attributable legacy identifier at a supported configuration API. A resulting finding describes the local request. Keep the exact source contracts and no-hit outcomes for both rules.
+- V2-HARDCODED-SECRETS separates public client API keys from credential-shaped evidence. Keep such configuration masked in public views. Confirm only credential evidence that survives existing filters. Keep unresolved credential markers as observations. Check the reported scope, privacy and standards for all three rules.
+- Use source-specific lexical matching and a bounded straight-line Smali operand check. Keep the 43 rule IDs, scoring model, extraction branches, containment, reporting schema, and Native and Flutter pipeline. Verify all report surfaces, source coverage, full Windows discovery and the unstaged cumulative patch. Provide operator commands for independent Kali acceptance.
+- The new configuration recognizer accepts only an attributable direct literal or supported OkHttp enum. It uses physical line ends and strict UTF-8 for candidate files to avoid converting a comment or damaged input into code evidence. JVM and Smali candidate reads are capped at 1 MiB and 4 MiB respectively. A nonmatch remains UNKNOWN under the existing source contracts. Reported legacy configurations describe a local request.
+- Share credential signatures between detection, decisions and redaction. Generic assignments, access-key identifiers and private-key headers are scoped observations. Mask recognized values, including values assigned to compound names, in public views. Evidence coordinates and source provenance fields keep their existing contracts. Update the standards mappings for the three target rules.
+- Windows red-first verification ran 11 tests and recorded 43 failing assertions or subtests before changing production rules. The initial P0-A implementation passed compilation and 80 targeted tests, including 16 P0-A cases. Full Windows discovery ran 1,571 tests in 806.517 seconds, with 1,532 passes and 39 skips, exit 0. Git whitespace and forward/reverse dry-run patch checks passed. Independent Kali validation is pending.
+
+### Final review corrections
+
+- Format console/TXT check, finding and coverage metadata separately from field-level sanitization. Keep the existing sanitizer for untrusted evidence, notes and commands, including compound assignments. Exercise the five report surfaces with a password-themed rule ID and redacted values.
+- Treat a Google API key in an attributable key field as a low-severity review candidate. Exclude occurrences only when bounded structural verification establishes the documented Firebase Android client configuration and accounts for the same value throughout that file. A filename, field name, or raw binary occurrence alone does not establish service usage or authority. Continue masking all recognized key values and preserve the strong credential policy.
+- Prevent credential signatures nested inside a recognized Google key from promoting it. Keep independent text and Native matches and the existing Native string coordinates and limits. Focused Windows verification passed compilation and 101 tests, including 21 P0-A cases.
+- Re-run compilation, focused and complete Windows tests. Update the cumulative patch and the Arabic Kali handoff without changing the index or baseline.
+- Final Windows discovery ran 1,576 tests in 812.746 seconds, with 1,537 passes and 39 skips, exit 0. The cumulative LF patch passed `git diff --check` and forward/reverse dry-runs. The 43 rule IDs and source contracts were verified. Independent Kali acceptance remains pending.
+
 ## SDE-01: security analysis after the resource extraction guard
 
 - Start from clean `3772f2defdc5322f9a57c96ead0a73afeaa1c569`. The RC-1 branch skips both full-APK tools and bypasses the rule dispatcher and finalizer. The scan timer begins after Native and Flutter work.

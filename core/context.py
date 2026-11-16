@@ -289,10 +289,10 @@ class AnalysisContext:
         for result in results:
             required = ",".join(result.required_sources) or "-"
             available = ",".join(result.available_sources) or "-"
-            self.out.line(
-                f"    {result.rule_id}: {result.outcome.value} | Confidence: {result.confidence} | "
-                f"Reason: {result.reason_code} | Required: {required} | Available: {available} | "
-                f"Findings: {result.finding_count} | Notes: {result.note_count}"
+            self.out.structured_line(
+                "    {}: {} | Confidence: {} | Reason: {} | Required: {} | Available: {} | Findings: {} | Notes: {}",
+                result.rule_id, result.outcome.value, result.confidence, result.reason_code,
+                required, available, result.finding_count, result.note_count,
             )
             for note in result.coverage_notes:
                 self.out.line(f"      Coverage: {note}")
@@ -315,10 +315,10 @@ class AnalysisContext:
         self.out.hr()
         for result in results:
             reasons = ",".join(result.reason_codes) or "-"
-            self.out.line(
-                f"    {result.source_id}: {result.state.value} | Reasons: {reasons} | "
-                f"Observed: {result.observed_items} | Failed: {result.failed_items} | "
-                f"Skipped: {result.skipped_items}"
+            self.out.structured_line(
+                "    {}: {} | Reasons: {} | Observed: {} | Failed: {} | Skipped: {}",
+                result.source_id, result.state.value, reasons,
+                result.observed_items, result.failed_items, result.skipped_items,
             )
             for note in result.coverage_notes:
                 self.out.line(f"      Coverage: {note}")
@@ -547,7 +547,7 @@ class AnalysisContext:
         self.out.c(COLOR_PURPLE)
         self.out.line(f"\n==>> {finding.title}\n")
         self.out.c(COLOR_RESET)
-        self.out.line(f"    Rule: {finding.rule_id}")
+        self.out.structured_line("    Rule: {}", finding.rule_id)
         if getattr(finding, "standard_category", ""):
             title = MASVS_21_CATEGORY_TITLES.get(finding.standard_category, finding.standard_category)
             if title and title != finding.standard_category:
@@ -569,7 +569,10 @@ class AnalysisContext:
                     printed_keys.add(key)
             for key in sorted(k for k in non_empty_standards if k not in printed_keys):
                 self.out.line(f"      {key}: {', '.join(non_empty_standards[key])}")
-        self.out.line(f"    Severity: {finding.severity} | Confidence: {finding.confidence} | Status: {finding.status} | Source: {finding.source_type}")
+        self.out.structured_line(
+            "    Severity: {} | Confidence: {} | Status: {} | Source: {}",
+            finding.severity, finding.confidence, finding.status, finding.source_type,
+        )
         self.out.line(f"    Files: {finding.file_count} | Evidence lines: {finding.evidence_count_total}")
         self.out.line(f"    Description: {finding.description}")
         if finding.tags:

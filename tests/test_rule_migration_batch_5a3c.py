@@ -264,7 +264,7 @@ class PositiveOutcomeTests(unittest.TestCase):
                 "V2-CLIPBOARD-SENSITIVE", CheckOutcome.REVIEW,
             ),
             (
-                'String apiKey = "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";',
+                'String token = "ghp_Q9Aa2V4mc5Vr7Dp3yWuT8g5Z";',
                 "V2-HARDCODED-SECRETS", CheckOutcome.FAIL,
             ),
         )
@@ -275,7 +275,7 @@ class PositiveOutcomeTests(unittest.TestCase):
     def test_actual_v3_positive_outcomes(self) -> None:
         cases = (
             ('MessageDigest.getInstance("MD5");', "V3-WEAK-HASH", CheckOutcome.FAIL),
-            ('Cipher.getInstance("AES/ECB/PKCS5Padding");', "V3-WEAK-CIPHER", CheckOutcome.FAIL),
+            ('javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding");', "V3-WEAK-CIPHER", CheckOutcome.FAIL),
             ('new IvParameterSpec(new byte[] {1, 2, 3, 4});', "V3-STATIC-IV-NONCE", CheckOutcome.REVIEW),
             ('new SecretKeySpec("1234567890abcdef".getBytes(), "AES");', "V3-HARDCODED-CRYPTO-KEY", CheckOutcome.REVIEW),
             ('SecureRandom.getInstance("SHA1PRNG");', "V3-WEAK-PRNG", CheckOutcome.FAIL),
@@ -379,7 +379,7 @@ class SelectedEvidenceAndCompatibilityTests(unittest.TestCase):
             source_path.write_text(
                 "class Probe {\n"
                 "void log() { Log.d(\"tag\", \"token=\" + token); }\n"
-                'String apiKey = "AIzaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";\n'
+                'String token = "ghp_Q9Aa2V4mc5Vr7Dp3yWuT8g5Z";\n'
                 "}",
                 encoding="utf-8",
             )

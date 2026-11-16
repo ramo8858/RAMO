@@ -235,7 +235,7 @@ class NativeReportingProductionTests(NativeProductionFixture):
             if name == "jadx":
                 manifest = target / "resources" / "AndroidManifest.xml"
                 source = target / "sources/com/example/synthetic/Example.java"
-                data = 'class Example { void use() { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }'
+                data = 'class Example { void use() { javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding"); } }'
             else:
                 manifest = target / "AndroidManifest.xml"
                 source = target / "smali/com/example/synthetic/Example.smali"

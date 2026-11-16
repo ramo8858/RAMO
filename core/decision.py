@@ -26,6 +26,7 @@ import re
 from typing import TYPE_CHECKING, Optional, Sequence
 
 from ramo.constants import CONFIDENCE_ORDER, SEVERITY_ORDER, STATUS_ORDER
+from ramo.core.credential_patterns import has_strong_credential
 from ramo.models import (
     DecisionResult,
     Evidence,
@@ -151,7 +152,7 @@ def is_app_wide_network_policy(network_model: NetworkSecurityModel) -> bool:
     return False
 
 
-def _classify_evidence(rule_id: str, ev: Evidence) -> set[str]:
+def _classify_evidence(ev: Evidence) -> set[str]:
     """Return suppressor tags that apply to this evidence (independent of group)."""
     tags: set[str] = set()
     path = ev.path or ""
@@ -164,15 +165,6 @@ def _classify_evidence(rule_id: str, ev: Evidence) -> set[str]:
     snippet = ev.snippet or ""
     if is_placeholder_evidence_value(snippet):
         tags.add("placeholder_value")
-    if rule_id == "V2-HARDCODED-SECRETS" and snippet:
-        if re.search(
-            r"(?:AIza[0-9A-Za-z\-_]{35}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|"
-            r"xox[baprs]-[A-Za-z0-9\-]{10,}|sk_(?:live|test)_[0-9A-Za-z]{16,}|"
-            r"BEGIN (?:RSA|DSA|EC|OPENSSH|PGP|PRIVATE) KEY|"
-            r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]{8,}\.[A-Za-z0-9._-]{8,})",
-            snippet, re.IGNORECASE,
-        ):
-            tags.add("strong_secret_pattern")
     return tags
 
 
@@ -198,17 +190,13 @@ def evaluate_rule_decision(
     seen_keys: set[tuple] = set()
     group_counts: dict[str, int] = {}
     score = 0
-    has_strong_secret = False
-
     for group, evidences in evidences_by_group.items():
         kept: list[Evidence] = []
         for ev in evidences:
-            classification = _classify_evidence(rule_id, ev)
-            if "strong_secret_pattern" in classification:
-                has_strong_secret = True
+            classification = _classify_evidence(ev)
             drop = False
             for tag in classification:
-                if tag in profile.suppressors and tag != "strong_secret_pattern":
+                if tag in profile.suppressors:
                     drop = True
                     suppressed_by.append(f"{group}:{tag}")
                     break
@@ -267,6 +255,9 @@ def evaluate_rule_decision(
     out_confidence = _clamp_down(confidence, profile.confidence_cap, CONFIDENCE_ORDER)
     out_status = status or profile.default_status or status
 
+    has_strong_secret = rule_id == "V2-HARDCODED-SECRETS" and any(
+        has_strong_credential(evidence.snippet or "") for evidence in selected
+    )
     confirmed = False
     if "strong_secret_pattern" in profile.confirmed_status_conditions and has_strong_secret:
         confirmed = True
@@ -337,7 +328,7 @@ _register_profile(RuleDecisionProfile(
     confirmed_status_conditions=("strong_secret_pattern",),
     observation_only_conditions=("no_strong_secret",),
     group_weights={"secret_value": 2, "sensitive_identifier": 1},
-    explanation="Only emit at High when a well-known vendor pattern is present; generic name+entropy assignments are Observed.",
+    explanation="Only surviving credential-shaped values qualify for High. Identifiers, key headers, and generic assignments remain Observed.",
 ))
 _register_profile(RuleDecisionProfile(
     rule_id="V5-HTTP-URL-LITERALS",

@@ -7,7 +7,7 @@ from __future__ import annotations
 from ramo.constants import MASVS_REFS
 from ramo.models import Evidence
 from ramo.core.context import AnalysisContext, evidence_note
-from ramo.search.text import compile_any_regex, search_text_files
+from ramo.rules.api_operands import SSL_CONTEXT, find_weak_configuration_hits
 from ramo.rules.detectors_network import (
     find_http_url_hits,
     find_permissive_trustmanager_hits,
@@ -81,18 +81,13 @@ def run_v5_network_rules(ctx: AnalysisContext) -> None:
             evidences_by_group={"http_url": http_url_hits},
         )
 
-    weak_tls_patterns = compile_any_regex([
-        r"SSLContext\.getInstance\s*\(\s*[\"'](?:SSL|SSLv3|TLSv1|TLSv1\.0|TLSv1\.1)[\"']\s*\)",
-        r"tlsVersions\s*\([^\n]*(?:SSL_3_0|TLS_1_0|TLS_1_1)",
-        r"Ljavax/net/ssl/SSLContext;->getInstance.*(?:SSL|SSLv3|TLSv1|TLSv1\.1)",
-    ], ignore_case=True)
-    weak_tls_hits = search_text_files(ctx.code_app_files, regexes=weak_tls_patterns, max_total=80)
+    weak_tls_hits = find_weak_configuration_hits(ctx.code_app_files, SSL_CONTEXT, max_total=80)
     if weak_tls_hits:
         ctx.add_finding(
             rule_id="V5-WEAK-TLS",
             category="V5",
             title="Weak TLS/SSL protocol configuration detected",
-            description="Developer code explicitly requests deprecated SSL/TLS protocol versions.",
+            description="Developer-controlled code explicitly requests or lists a deprecated SSL/TLS version in local configuration. Effective platform support and runtime negotiation require separate verification.",
             severity="High",
             confidence="High",
             status="Confirmed",

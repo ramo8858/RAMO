@@ -198,10 +198,10 @@ STANDARD_URLS = {
     "MASWE-0001": "https://mas.owasp.org/MASWE-0001/",
     "MASWE-0002": "https://mas.owasp.org/MASWE-0002/",
     "MASWE-0003": "https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0003/",
-    "MASWE-0004": "https://mas.owasp.org/MASWE-0004/",
+    "MASWE-0004": "https://mas.owasp.org/MASWE/MASVS-STORAGE/MASWE-0004/",
     "MASWE-0005": "https://mas.owasp.org/MASWE-0005/",
     "MASWE-0006": "https://mas.owasp.org/MASWE-0006/",
-    "MASWE-0007": "https://mas.owasp.org/MASWE-0007/",
+    "MASWE-0007": "https://mas.owasp.org/MASWE/MASVS-CRYPTO/MASWE-0007/",
     "MASWE-0014": "https://mas.owasp.org/MASWE/MASVS-CRYPTO/MASWE-0014/",
     "MASWE-0021": "https://mas.owasp.org/MASWE-0021/",
     "MASWE-0023": "https://mas.owasp.org/MASWE-0023/",
@@ -230,6 +230,10 @@ STANDARD_URLS = {
     "MASWE-0107": "https://mas.owasp.org/MASWE-0107/",
     "MASWE-0118": "https://mas.owasp.org/MASWE-0118/",
     "MASWE-0119": "https://mas.owasp.org/MASWE-0119/",
+
+    "MASTG-TEST-0217": "https://mas.owasp.org/MASTG/tests/android/MASVS-NETWORK/MASTG-TEST-0217/",
+    "MASTG-TEST-0221": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0221/",
+    "MASTG-TEST-0232": "https://mas.owasp.org/MASTG/tests/android/MASVS-CRYPTO/MASTG-TEST-0232/",
 }
 
 # Rule-level standard mappings. The legacy rule_id remains unchanged for
@@ -294,9 +298,9 @@ RULE_STANDARDS = {
     "V2-HARDCODED-SECRETS": {
         "standard_category": "MASVS-STORAGE",
         "standards": {
-            "MASVS": ["MASVS-STORAGE-2", "MASVS-CRYPTO-2"],
-            "MASWE": ["MASWE-0005", "MASWE-0014"],
-            "MASTG": ["MASTG-TEST-0212", "MASTG-TEST-0214"],
+            "MASVS": ["MASVS-STORAGE-1"],
+            "MASWE": ["MASWE-0004"],
+            "MASTG": [],
             "CWE": ["CWE-798"],
         },
     },
@@ -308,7 +312,7 @@ RULE_STANDARDS = {
     },
     "V3-WEAK-CIPHER": {
         "standard_category": "MASVS-CRYPTO",
-        "standards": {"MASVS": ["MASVS-CRYPTO-1"], "MASWE": ["MASWE-0023"], "MASTG": ["MASTG-DEMO-0022", "MASTG-DEMO-0023", "MASTG-DEMO-0058"], "CWE": ["CWE-327"]},
+        "standards": {"MASVS": ["MASVS-CRYPTO-1"], "MASWE": ["MASWE-0007"], "MASTG": ["MASTG-TEST-0221", "MASTG-TEST-0232"], "CWE": ["CWE-327"]},
     },
     "V3-STATIC-IV-NONCE": {
         "standard_category": "MASVS-CRYPTO",
@@ -360,7 +364,7 @@ RULE_STANDARDS = {
     },
     "V5-WEAK-TLS": {
         "standard_category": "MASVS-NETWORK",
-        "standards": {"MASVS": ["MASVS-NETWORK-1"], "MASWE": [], "MASTG": [], "CWE": ["CWE-327"]},
+        "standards": {"MASVS": ["MASVS-NETWORK-1"], "MASWE": [], "MASTG": ["MASTG-TEST-0217"], "CWE": ["CWE-327"]},
     },
     "V5-TRUSTMANAGER-ACCEPT-ALL": {
         "standard_category": "MASVS-NETWORK",

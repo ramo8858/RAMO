@@ -140,7 +140,9 @@ def search_binary_strings(
     max_total: int = 200,
     capture_mode: str = "line",
     source_health: "SourceHealthTracker | None" = None,
+    ignored_pattern: Pattern[str] | None = None,
 ) -> list[Evidence]:
+    """Search printable strings, optionally masking spans before matching."""
     results: list[Evidence] = []
     for path in paths:
         strings = extract_ascii_strings_cached(path, source_health=source_health)
@@ -148,9 +150,10 @@ def search_binary_strings(
             continue
         per_file = 0
         for idx, value in enumerate(strings, start=1):
+            searchable = ignored_pattern.sub(" ", value) if ignored_pattern is not None else value
             first_match = None
             for regex in regexes:
-                match = regex.search(value)
+                match = regex.search(searchable)
                 if match:
                     first_match = match
                     break
