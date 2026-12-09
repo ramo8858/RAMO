@@ -41,7 +41,14 @@ Allow clear space equal to one quarter of the symbol height around the signature
 
 The project identifies [ramo8858/RAMO](https://github.com/ramo8858/RAMO) as its repository and Apache License 2.0 as its software license. The project selected the Analysis Core identity from AI-assisted concept development. The production symbol, custom wordmark and compositions were drawn for RAMO. The third-party design element used in the selected identity is DejaVu lettering.
 
-The supplied project information identifies the RAMO maintainer as the brand contact. It supplies no separate copyright ownership declaration, trademark registration, or asset-specific reuse license for the artwork. This export records that status and grants no additional permissions. Direct questions about third-party reuse of the brand to the repository maintainer.
+The RAMO maintainer has confirmed the right to publish the supplied artwork and approved the following brand-use policy. This is a maintainer declaration, not a claim of trademark registration or a legal determination of copyright eligibility.
+
+### Brand-use policy
+
+- RAMO software and project documentation are licensed under Apache-2.0, subject to applicable third-party rights and notices.
+- The RAMO name, logo and visual identity may be displayed to identify or refer to the RAMO project, including in truthful descriptions, reviews and community documentation, provided the use does not imply endorsement, sponsorship, affiliation or official status.
+- This permission is not a blanket license to reuse the artwork for unrelated branding or to claim ownership of the RAMO identity. For other uses, contact the repository maintainer.
+- The software license does not itself grant trademark rights. Third-party elements remain subject to their own applicable terms. No restriction here overrides rights independently available under applicable law or third-party licenses.
 
 ### Third-party type notice
 
