@@ -15,4 +15,4 @@ Read [README.md](README.md), [AGENTS.md](AGENTS.md), [project scope](docs/PROJEC
 
 Preserve rule IDs and report contracts unless an explicitly reviewed migration requires otherwise. Do not claim that absent evidence proves a security control is present.
 
-Use [SECURITY.md](SECURITY.md) for vulnerabilities in RAMO itself. The repository license remains pending; verify ownership and redistribution rights before submitting third-party material.
+Use [SECURITY.md](SECURITY.md) for vulnerabilities in RAMO itself. RAMO project code is licensed under [Apache-2.0](LICENSE). By submitting a contribution, ensure that you have the right to license it under Apache-2.0; preserve applicable third-party notices and verify redistribution rights before submitting third-party material.
