@@ -4,6 +4,8 @@
 
 **Evidence-driven static security analysis for Android APKs**
 
+[العربية](README.ar.md) · [Release readiness](docs/RELEASE_READINESS.md)
+
 RAMO is a Python-based, CLI-first research project designed to help authorized mobile security reviewers inspect Android applications locally, identify potential security weaknesses, and understand the limits of automated analysis. It began as an academic research project and is being prepared for an open-source release.
 
 > **Development preview — P0-A.** The synchronized baseline has passed Windows unit-test validation. Kali runtime and release acceptance for this exact revision remain pending. No production-ready release or open-source license has yet been declared.
