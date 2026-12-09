@@ -10,7 +10,7 @@ The synchronized baseline is 06c1ce21a27992dbd08edd5fd8981d83771ac1f2. It is a p
 
 ## Required decisions before public visibility
 
-- Confirm ownership and redistribution rights of project code, contributions and third-party material. Apache-2.0 is proposed, not yet adopted.
+- The maintainer approved Apache-2.0 and confirmed project-code ownership; the LICENSE file is included in this review branch. Complete third-party dependency, notice and redistribution review before public release.
 - Resolve personal metadata in historical commits with owner approval.
 - Audit every branch, tag, issue, PR, attachment, workflow log and release that would become publicly visible, including legacy branches. A private repository's visibility change is not restricted to its default branch.
 - Review and merge the documentation patch; select a default branch without overwriting unrelated history.
