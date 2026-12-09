@@ -1,0 +1,93 @@
+# RAMO · Analysis Core
+
+Review & Automated Metrics Optimizer  
+**Evidence-Driven Android Security Analysis**
+
+## Production assets
+
+| File | Use |
+|---|---|
+| logo-horizontal-dark.svg | Off White wordmark and frames with an Electric Teal core, for dark backgrounds. |
+| logo-horizontal-light.svg | Deep Navy wordmark and frames with an Electric Teal core, for light backgrounds. |
+| logo-vertical.svg | Centered, stacked signature for light backgrounds. |
+| logo-monochrome.svg | Solid black horizontal signature for single-ink reproduction. |
+| icon.svg | Standalone symbol on transparency for light backgrounds. |
+| icon-512.png, icon-256.png, icon-128.png, icon-64.png | Square application tile with the approved navy background and inset reverse symbol. Each filename gives the edge length in pixels. |
+| favicon.ico | Approved transparent browser icon with 16, 32 and 48 px frames. |
+| logo-transparent.png | Light-background horizontal signature, 1020 × 224 px, with alpha transparency. |
+| readme-hero.svg, readme-hero.png | Repository header, 1280 × 440 px. The SVG preserves lettering as paths for portable rendering. |
+| social-preview.png | Repository social preview, 1280 × 640 px. |
+| RAMO-Identity.pdf | Creative directions, selected identity and application specimens. |
+| RAMO-Guidelines.pdf | One-page visual reference. |
+
+## Palette
+
+| Colour | HEX | Role |
+|---|---|---|
+| Deep Navy | #0B1220 | Dark surface and primary ink |
+| Electric Teal | #14B8A6 | Evidence square |
+| Ice Cyan | #67E8F9 | Small labels on dark surfaces |
+| Off White | #F8FAFC | Light surface and reverse lettering |
+
+The approved artwork includes secondary linework in the banners and a deeper teal in the small favicon. Use those supplied assets as drawn.
+
+## Typography and placement
+
+Use the supplied outlined RAMO wordmark. Set headings in DejaVu Sans Bold, body text in DejaVu Sans Regular and technical identifiers in DejaVu Sans Mono. Preserve the capitalization and hyphen in the official tagline.
+
+Allow clear space equal to one quarter of the symbol height around the signature. Minimum digital sizes are 16 px for the standalone symbol, 120 px wide for the horizontal signature and 84 px wide for the stacked signature.
+
+## Stewardship and licensing
+
+The project identifies [ramo8858/RAMO](https://github.com/ramo8858/RAMO) as its repository and Apache License 2.0 as its software license. The project selected the Analysis Core identity from AI-assisted concept development. The production symbol, custom wordmark and compositions were drawn for RAMO. The third-party design element used in the selected identity is DejaVu lettering.
+
+The supplied project information identifies the RAMO maintainer as the brand contact. It supplies no separate copyright ownership declaration, trademark registration, or asset-specific reuse license for the artwork. This export records that status and grants no additional permissions. Direct questions about third-party reuse of the brand to the repository maintainer.
+
+### Third-party type notice
+
+DejaVu Sans and DejaVu Sans Mono appear as rendered lettering or outlines. This package distributes no standalone font binaries. The upstream notice accompanying the typefaces follows.
+
+Copyright: Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. 
+ Bitstream Vera is a trademark of Bitstream, Inc.
+ DejaVu changes are in public domain.
+License: bitstream-vera
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of the fonts accompanying this license ("Fonts") and associated
+ documentation files (the "Font Software"), to reproduce and distribute the
+ Font Software, including without limitation the rights to use, copy, merge,
+ publish, distribute, and/or sell copies of the Font Software, and to permit
+ persons to whom the Font Software is furnished to do so, subject to the
+ following conditions:
+
+ The above copyright and trademark notices and this permission notice shall
+ be included in all copies of one or more of the Font Software typefaces.
+
+ The Font Software may be modified, altered, or added to, and in particular
+ the designs of glyphs or characters in the Fonts may be modified and
+ additional glyphs or characters may be added to the Fonts, only if the fonts
+ are renamed to names not containing either the words "Bitstream" or the word
+ "Vera".
+
+ This License becomes null and void to the extent applicable to Fonts or Font
+ Software that has been modified and is distributed under the "Bitstream
+ Vera" names.
+
+ The Font Software may be sold as part of a larger software package but no
+ copy of one or more of the Font Software typefaces may be sold by itself.
+
+ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+ TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+ FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+ THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+ FONT SOFTWARE.
+
+ Except as contained in this notice, the names of Gnome, the Gnome
+ Foundation, and Bitstream Inc., shall not be used in advertising or
+ otherwise to promote the sale, use or other dealings in this Font Software
+ without prior written authorization from the Gnome Foundation or Bitstream
+ Inc., respectively. For further information, contact: fonts at gnome dot
+ org.

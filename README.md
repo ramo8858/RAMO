@@ -1,10 +1,12 @@
 # RAMO
 
+![RAMO — Evidence-Driven Android Security Analysis](assets/brand/readme-hero.png)
+
 **Review & Automated Metrics Optimizer**
 
 **Evidence-driven static security analysis for Android APKs**
 
-[العربية](README.ar.md) · [Release readiness](docs/RELEASE_READINESS.md)
+[العربية](README.ar.md) · [Release readiness](docs/RELEASE_READINESS.md) · [Brand guidelines](assets/brand/BRAND.md)
 
 RAMO is a Python-based, CLI-first research project designed to help authorized mobile security reviewers inspect Android applications locally, identify potential security weaknesses, and understand the limits of automated analysis. It began as an academic research project and is being prepared for an open-source release.
 
