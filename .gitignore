@@ -29,3 +29,18 @@ RAMO_*.txt
 RAMO_*.html
 RAMO_*.json
 RAMO_*.sarif
+
+# Local configuration, signing material and private diagnostics
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.kdbx
+*.log
+private-reports/
+private-artifacts/
