@@ -1,4 +1,0 @@
-interface:
-  display_name: "RAMO Native and Flutter"
-  short_description: "Engineer RAMO ELF and Flutter analysis"
-  default_prompt: "Use $ramo-native-flutter-analysis to design or change RAMO Native and Flutter analysis."
