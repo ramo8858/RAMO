@@ -8,7 +8,7 @@
 
 RAMO is a Python-based, CLI-first research project designed to help authorized mobile security reviewers inspect Android applications locally, identify potential security weaknesses, and understand the limits of automated analysis. It began as an academic research project and is being prepared for an open-source release.
 
-> **Development preview — P0-A.** The synchronized baseline has passed Windows unit-test validation. Kali runtime and release acceptance for this exact revision remain pending. No production-ready release or open-source license has yet been declared.
+> **Development preview — P0-A.** The synchronized baseline has passed Windows unit-test validation. Kali runtime and release acceptance for this exact revision remain pending. No production-ready release has yet been declared.
 
 ## Capabilities
 
@@ -90,7 +90,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Do not su
 
 ## License
 
-An open-source license is pending owner approval and copyright/dependency review. Public redistribution or reuse rights must not be assumed until a license is published.
+RAMO project code is licensed under the [Apache License, Version 2.0](LICENSE), subject to applicable third-party rights and notices. The license does not grant rights to third-party applications or private scan artifacts.
 
 ## Acknowledgments
 
